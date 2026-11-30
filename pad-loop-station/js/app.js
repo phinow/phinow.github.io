@@ -29,6 +29,7 @@ function silentWavUrl() {
 }
 function unlockAudio() {
   if (ctx && ctx.state !== "running") ctx.resume().catch(() => {});
+  if (needsTap) { needsTap = false; restoringTap = true; $("#toast").hidden = true; setTimeout(() => { restoringTap = false; }, 1000); }
   if (!IOS) return;
   try { if (navigator.audioSession && navigator.audioSession.type !== "playback") navigator.audioSession.type = "playback"; } catch (e) { /* ignore */ }
   if (navigator.audioSession) return;
@@ -41,7 +42,7 @@ function unlockAudio() {
 }
 document.addEventListener("touchend", unlockAudio, true);
 document.addEventListener("click", unlockAudio, true);
-document.addEventListener("visibilitychange", () => { if (document.hidden && silentEl) silentEl.pause(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden && silentEl) silentEl.pause(); });   // started again by the next tap
 
 /* ----- Audio graph ----- */
 let ctx = null, master = null, pads = null, loops = null;
@@ -61,9 +62,52 @@ function audio() {
   loops.tempoFor = (loop) => { const sl = slotOfLoop(loop); return sl && sl.tempo > 0 ? sl.tempo : null; };
   loops.onTarget = (t) => { S.target = t; saveSettings(); renderTempo(); };   // a switch brought in that slot's saved tempo
   loops.setTarget(S.target); loops.setVolume(S.loopVol);
-  if (ctx.addEventListener) ctx.addEventListener("statechange", updatePill);
+  const mine = ctx;
+  if (ctx.addEventListener) ctx.addEventListener("statechange", () => { if (mine.state === "running") mine.ran = true; updatePill(); });
+  if (ctx.state === "running") ctx.ran = true;
   return ctx;
 }
+
+/* ----- Bringing the sound back after the app was in the background -----
+   iPhones (most of all apps saved to the Home Screen) can leave web audio silent, or stuck, when you come back:
+   it may say it is running and play nothing, or never finish restarting. A fresh audio engine always works,
+   so on iPhone the app builds one each time you come back and puts back the pad and loop that were playing. */
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let hiddenAt = 0, needsTap = false, restoringTap = false;
+async function soundAlive() {
+  if (!ctx) return true;
+  if (ctx.state !== "running") { try { await Promise.race([ctx.resume(), sleep(600)]); } catch (e) { /* stuck */ } }
+  if (ctx.state !== "running") return false;
+  const t = ctx.currentTime; await sleep(250);
+  return ctx.state === "running" && ctx.currentTime > t;
+}
+function rebuildAudio() {
+  const padKey = pads && pads.current ? pads.current.key : null;
+  const loopSlot = loops && loops.playing && loops.loop ? slotOfLoop(loops.loop) : null;
+  try { if (loops) loops.stopNow(); } catch (e) { /* old engine */ }
+  const old = ctx;
+  ctx = null; master = null; pads = null; loops = null;
+  try { if (old && old.state !== "closed") old.close().catch(() => {}); } catch (e) { /* already gone */ }
+  audio();
+  try { ctx.resume().catch(() => {}); } catch (e) { /* waits for a tap */ }
+  renderSlots();
+  if (padKey !== null) pads.play(padKey, S.pad.style, S.pad.voicing, S.pad.tone, 0.4);
+  if (loopSlot && loopOf(loopSlot)) { loops.setTarget(S.target); loops.play(loopOf(loopSlot)); }
+  renderPadState(); updatePill();
+}
+async function comeBack() {
+  if (!ctx) return;
+  if (IOS) rebuildAudio();                       // a fresh engine every time on iPhone and iPad
+  else if (!(await soundAlive())) rebuildAudio();
+  if (await soundAlive()) { if (needsTap) { needsTap = false; $("#toast").hidden = true; } return; }
+  needsTap = true;                               // the phone wants a touch before sound can start again
+  toast("Tap anywhere to bring the sound back.", 60000);
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (Date.now() - hiddenAt > 300) comeBack();
+});
+window.addEventListener("pageshow", (e) => { if (e.persisted) comeBack(); });
 /* ----- Tempo renders run in a background worker so the page never stalls ----- */
 function makeStretcher() {
   let worker = null;
@@ -96,7 +140,8 @@ function makeStretcher() {
 
 async function wake() {
   audio();
-  if (ctx.state !== "running") { try { await ctx.resume(); } catch (e) { /* blocked until a tap */ } }
+  if (ctx.ran && ctx.state !== "running") { restoringTap = true; rebuildAudio(); }   // it ran before, so it is stuck: start fresh
+  if (ctx.state !== "running") { try { await Promise.race([ctx.resume(), sleep(500)]); } catch (e) { /* blocked until a tap */ } }
   updatePill();
 }
 function updatePill() {
@@ -839,8 +884,11 @@ function renderPadControls() {
 }
 
 async function playPad(i) {
+  const restoring = restoringTap || needsTap;
   await wake();
+  restoringTap = false;
   const cur = pads.current;
+  if (restoring && cur && cur.key === i) { renderPadState(); return; }
   if (cur && cur.key === i && cur.style === S.pad.style && cur.voicing === S.pad.voicing) { stopPad(); return; }
   pads.play(i, S.pad.style, S.pad.voicing, S.pad.tone, S.pad.fade);
   renderPadState();
