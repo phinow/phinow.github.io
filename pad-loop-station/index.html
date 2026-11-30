@@ -12,7 +12,15 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Loopadicious">
-<script>try { var s = JSON.parse(localStorage.getItem("pad-loop-station:v1") || "{}"); document.documentElement.dataset.theme = s.invert ? "light" : "dark"; } catch (e) {}</script>
+<script>try { var s = JSON.parse(localStorage.getItem("pad-loop-station:v1") || "{}"); document.documentElement.dataset.theme = s.invert ? "light" : "dark"; } catch (e) {}
+// Phones get the pads on their own; ?view=pads or ?view=full picks a view on any device and is remembered here
+try {
+  var q = new URLSearchParams(location.search).get("view"), v = localStorage.getItem("pad-loop-station:view");
+  if (q === "pads" || q === "full") { v = q; localStorage.setItem("pad-loop-station:view", q); }
+  if (q === "auto") { v = null; localStorage.removeItem("pad-loop-station:view"); }
+  if (v !== "pads" && v !== "full") v = matchMedia("(max-width: 700px), (pointer: coarse) and (max-height: 500px)").matches ? "pads" : "full";
+  document.documentElement.dataset.view = v;
+} catch (e) { document.documentElement.dataset.view = "full"; }</script>
 <style>
 @font-face { font-family: "Unbounded"; font-weight: 800; font-display: swap; src: url("fonts/unbounded-latin-800-normal.woff2") format("woff2"); }
 @font-face { font-family: "Unbounded"; font-weight: 700; font-display: swap; src: url("fonts/unbounded-latin-700-normal.woff2") format("woff2"); }
@@ -198,6 +206,39 @@ input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
   .pad-opts, .pad-sliders { grid-template-columns: 1fr; }
 }
 
+/* Taps on phones and tablets: no zoom delay, no grey flash, no text selection on the keys */
+button, .key, .seg button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.key { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+
+/* Pads only: phones, or any device opened with ?view=pads */
+.pads-foot { display: none; }
+:root[data-view="pads"] body { display: flex; flex-direction: column; overflow: auto; height: auto; min-height: 100%; }
+:root[data-view="pads"] .loops-panel,
+:root[data-view="pads"] .brand p,
+:root[data-view="pads"] .top-controls .slider-row,
+:root[data-view="pads"] #backup-btn,
+:root[data-view="pads"] .pill,
+:root[data-view="pads"] .foot > span { display: none; }
+:root[data-view="pads"] .foot > span.pads-foot { display: inline; }
+:root[data-view="pads"] .foot { justify-content: center; padding-bottom: 14px; font-size: 13px; }
+:root[data-view="pads"] .top { flex-wrap: nowrap; padding: 10px 14px; }
+:root[data-view="pads"] .brand h1 { font-size: 26px; }
+:root[data-view="pads"] .top-controls .btn { padding: 6px 10px; font-size: 13px; }
+:root[data-view="pads"] .station { grid-template-columns: minmax(0, 1fr); flex: 1 0 auto; width: 100%; max-width: 760px; margin: 0 auto; box-sizing: border-box; padding: 10px 12px; }
+:root[data-view="pads"] .panel { overflow: visible; gap: 12px; }
+:root[data-view="pads"] .pads-panel .panel-head { flex-wrap: wrap; }
+:root[data-view="pads"] .keys { flex: none; min-height: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: auto; }
+:root[data-view="pads"] .key { aspect-ratio: 1.35 / 1; min-height: 64px; }
+:root[data-view="pads"] .key .main { font-size: 34px; }
+:root[data-view="pads"] .pad-opts, :root[data-view="pads"] .pad-sliders { grid-template-columns: minmax(0, 1fr); }
+:root[data-view="pads"] .seg { display: flex; }
+:root[data-view="pads"] .seg button { flex: 1 1 0; padding: 10px 6px; font-size: 14px; }
+@media (orientation: landscape) and (min-width: 560px) {
+  :root[data-view="pads"] .keys { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  :root[data-view="pads"] .key { aspect-ratio: 1.7 / 1; }
+  :root[data-view="pads"] .pad-opts, :root[data-view="pads"] .pad-sliders { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .slot.heard .slot-num { animation: none; } .beats span { transition: none; } }
 </style>
@@ -223,7 +264,7 @@ input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
 
 <main class="station">
   <!-- LOOPS -->
-  <section class="panel" aria-labelledby="loops-h">
+  <section class="panel loops-panel" aria-labelledby="loops-h">
     <div class="panel-head">
       <h2 id="loops-h">Loops</h2>
       <div class="head-tools">
@@ -319,7 +360,8 @@ input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
 <footer class="foot">
   <span>1 to 9 pick a loop · Space plays or stops · Esc stops the pad</span>
   <span>Drop a file on a slot · Files over 30 s open the trimmer</span>
-  <span>Tempo changes keep every hit on the grid and the pitch the same · <a href="test.html">Self-test</a></span>
+  <span>Tempo changes keep every hit on the grid and the pitch the same · <a href="test.html">Self-test</a> · <a href="?view=pads">Pads only</a></span>
+  <span class="pads-foot"><a href="?view=full">Full version with loops</a> · <a href="test.html">Self-test</a></span>
 </footer>
 
 <div class="drop-overlay" id="drop-overlay" hidden><p>Drop to add loops</p></div>

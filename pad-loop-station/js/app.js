@@ -13,6 +13,36 @@ try {
 let settingsLocked = false;   // set while a backup is being restored, so nothing overwrites it before the reload
 function saveSettings() { if (settingsLocked) return; try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(S)); } catch (e) { /* ignore */ } }
 
+/* ----- iPhone and iPad: sound even when the phone is on silent -----
+   iOS treats web audio like a game sound by default, so the silent switch mutes it (iPads have no switch).
+   Saying this page plays music fixes it on iOS 17 and later; older iOS needs a silent <audio> track running. */
+const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) { /* not supported */ }
+let silentEl = null;
+function silentWavUrl() {
+  const sr = 8000, n = sr, b = new ArrayBuffer(44 + n * 2), d = new DataView(b);
+  const w = (o, t) => { for (let i = 0; i < t.length; i++) d.setUint8(o + i, t.charCodeAt(i)); };
+  w(0, "RIFF"); d.setUint32(4, 36 + n * 2, true); w(8, "WAVE"); w(12, "fmt "); d.setUint32(16, 16, true);
+  d.setUint16(20, 1, true); d.setUint16(22, 1, true); d.setUint32(24, sr, true); d.setUint32(28, sr * 2, true);
+  d.setUint16(32, 2, true); d.setUint16(34, 16, true); w(36, "data"); d.setUint32(40, n * 2, true);
+  return URL.createObjectURL(new Blob([b], { type: "audio/wav" }));
+}
+function unlockAudio() {
+  if (ctx && ctx.state !== "running") ctx.resume().catch(() => {});
+  if (!IOS) return;
+  try { if (navigator.audioSession && navigator.audioSession.type !== "playback") navigator.audioSession.type = "playback"; } catch (e) { /* ignore */ }
+  if (navigator.audioSession) return;
+  if (!silentEl) {
+    silentEl = document.createElement("audio");
+    silentEl.setAttribute("x-webkit-airplay", "deny"); silentEl.setAttribute("playsinline", "");
+    silentEl.loop = true; silentEl.preload = "auto"; silentEl.src = silentWavUrl();
+  }
+  if (silentEl.paused) silentEl.play().catch(() => {});
+}
+document.addEventListener("touchend", unlockAudio, true);
+document.addEventListener("click", unlockAudio, true);
+document.addEventListener("visibilitychange", () => { if (document.hidden && silentEl) silentEl.pause(); });
+
 /* ----- Audio graph ----- */
 let ctx = null, master = null, pads = null, loops = null;
 function audio() {
