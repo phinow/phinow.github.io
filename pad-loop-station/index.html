@@ -201,14 +201,56 @@ input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
   .keys { min-height: 0; }
   .key { aspect-ratio: 1.3 / 1; }
 }
-@media (max-width: 560px) {
-  .group-row { grid-template-columns: 18px repeat(2, minmax(0, 1fr)); }
-  .pad-opts, .pad-sliders { grid-template-columns: 1fr; }
-}
+
 
 /* Taps on phones and tablets: no zoom delay, no grey flash, no text selection on the keys */
 button, .key, .seg button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .key { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+
+/* Loops switch in the header: shows or hides the loops on any device */
+.switch { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 999px; padding: 4px 12px 4px 5px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.switch:hover { border-color: var(--muted); }
+.switch .track { position: relative; width: 34px; height: 20px; border-radius: 999px; background: var(--line); transition: background 150ms; }
+.switch .thumb { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: transform 150ms, background 150ms; }
+.switch[aria-checked="true"] .track { background: var(--ink); }
+.switch[aria-checked="true"] .thumb { transform: translateX(14px); background: var(--bg); }
+.short-label { display: none; }
+
+/* Phones: loops and pads on one page, compact */
+@media (max-width: 700px) {
+  .brand p, .top-controls .slider-row, .pill, .long-label { display: none; }
+  .short-label { display: inline; }
+  .brand h1 { font-size: 22px; }
+  .top { padding: 10px 12px; gap: 8px; }
+  #mode { width: 100%; }
+  #mode button { padding: 9px 4px; font-size: 13px; }
+  .top-controls { gap: 6px; }
+  .top-controls .btn { padding: 6px 9px; font-size: 13px; }
+  .station { padding: 10px; gap: 10px; }
+  .panel { padding: 10px; gap: 8px; }
+  .group-row { grid-template-columns: 14px repeat(3, minmax(0, 1fr)); grid-auto-rows: minmax(58px, auto); gap: 6px; }
+  .group-row h3 { font-size: 10px; letter-spacing: 0.1em; }
+  .slots { gap: 6px; }
+  .slot { min-height: 58px; }
+  .slot-main { padding: 7px 22px 7px 7px; gap: 2px; }
+  .slot-top { gap: 5px; }
+  .slot-num { width: 18px; height: 18px; font-size: 12px; border-radius: 5px; }
+  .slot-label { font-size: 16px; }
+  .slot-file { font-size: 11px; -webkit-line-clamp: 1; }
+  .slot-meta { display: none; }
+  .more { top: 2px; right: 1px; width: 22px; height: 22px; font-size: 14px; }
+  .deck { padding: 8px; gap: 8px 10px; }
+  .play { width: 58px; height: 58px; font-size: 16px; }
+  .tempo-note { display: none; }
+  .tempo-actions { margin-left: 0; }
+  .keys { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: auto; flex: none; min-height: 0; }
+  .key { aspect-ratio: 1.35 / 1; min-height: 64px; }
+  .key .main { font-size: 34px; }
+  .pad-opts, .pad-sliders { grid-template-columns: minmax(0, 1fr); }
+  .seg { display: flex; }
+  .seg button { flex: 1 1 0; padding: 10px 6px; font-size: 14px; }
+  .foot > span:first-child, .foot > span:nth-child(2) { display: none; }
+}
 
 /* Pads only: phones, or any device opened with ?view=pads */
 .pads-foot { display: none; }
@@ -222,7 +264,7 @@ button, .key, .seg button { touch-action: manipulation; -webkit-tap-highlight-co
 :root[data-view="pads"] .foot > span.pads-foot { display: inline; }
 :root[data-view="pads"] .foot { justify-content: center; padding-bottom: 14px; font-size: 13px; }
 :root[data-view="pads"] .top { flex-wrap: nowrap; padding: 10px 14px; }
-:root[data-view="pads"] .brand h1 { font-size: 26px; }
+:root[data-view="pads"] .brand h1 { font-size: 22px; }
 :root[data-view="pads"] .top-controls .btn { padding: 6px 10px; font-size: 13px; }
 :root[data-view="pads"] .station { grid-template-columns: minmax(0, 1fr); flex: 1 0 auto; width: 100%; max-width: 760px; margin: 0 auto; box-sizing: border-box; padding: 10px 12px; }
 :root[data-view="pads"] .panel { overflow: visible; gap: 12px; }
@@ -255,8 +297,9 @@ button, .key, .seg button { touch-action: manipulation; -webkit-tap-highlight-co
       <input type="range" id="master" min="0" max="1" step="0.01">
       <output id="master-out" for="master"></output>
     </div>
+    <button class="switch" id="loops-switch" role="switch" aria-checked="true" title="Show or hide the loops"><span class="track" aria-hidden="true"><span class="thumb"></span></span>Loops</button>
     <button class="btn" id="backup-btn">Backup</button>
-    <button class="btn" id="invert" aria-pressed="false">Invert colours</button>
+    <button class="btn" id="invert" aria-pressed="false"><span class="long-label">Invert colours</span><span class="short-label">Invert</span></button>
     <button class="btn strong" id="install" hidden>Install app</button>
     <span class="pill" id="audio-pill">Sound starts on your first tap</span>
   </div>

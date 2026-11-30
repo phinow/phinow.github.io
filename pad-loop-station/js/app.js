@@ -460,7 +460,7 @@ function slotCard(slot, num, heard) {
     main.setAttribute("aria-label", `${slot.label}: ${loop.name}, ` + (slot.tempo > 0 ? `plays at ${fmt(slot.tempo)} BPM` : `${fmt(loop.bpm)} BPM`));
   } else {
     main.querySelector(".slot-file").textContent = "Empty";
-    main.querySelector(".slot-meta").textContent = "Drop a file, or tap";
+    main.querySelector(".slot-meta").textContent = matchMedia("(pointer: coarse)").matches ? "Tap to add a loop" : "Drop a file, or tap";
     main.setAttribute("aria-label", `Choose a file for ${slot.label}`);
   }
   main.addEventListener("click", () => select(slot.id));
@@ -1046,6 +1046,19 @@ async function init() {
   inv.setAttribute("aria-pressed", String(!!S.invert));
   inv.addEventListener("click", () => { S.invert = !S.invert; saveSettings(); applyTheme(); inv.setAttribute("aria-pressed", String(S.invert)); });
   $("#stop-pads").addEventListener("click", stopPad);
+  // Loops switch: show or hide the loops (remembered on this device)
+  const sw = $("#loops-switch");
+  sw.setAttribute("aria-checked", String(document.documentElement.dataset.view !== "pads"));
+  sw.addEventListener("click", () => {
+    const show = document.documentElement.dataset.view === "pads";
+    if (!show && loops && loops.playing) { togglePlay(false); toast("Loops hidden. The loop that was playing has stopped."); }
+    document.documentElement.dataset.view = show ? "full" : "pads";
+    try { localStorage.setItem("pad-loop-station:view", show ? "full" : "pads"); } catch (e) { /* not saved */ }
+    sw.setAttribute("aria-checked", String(show));
+    renderSlots();
+  });
+  // iPhones grey out files whose type they don't know, so let the backup picker show every file there
+  if (IOS) $("#backup-file").removeAttribute("accept");
   $("#file-in").addEventListener("change", (e) => { const f = [...e.target.files]; e.target.value = ""; addFiles(f); });
   $("#slot-file-in").addEventListener("change", (e) => { const f = [...e.target.files]; e.target.value = ""; addFiles(f, pickSlot); });
   const overlay = $("#drop-overlay");
