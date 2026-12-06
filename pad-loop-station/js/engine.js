@@ -9,13 +9,7 @@ const VOICINGS = {
 };
 const STYLES = { warm: "Warm", shimmer: "Shimmer", strings: "Strings", air: "Air", ambient: "Ambient" };
 // Loudness trim per style so switching sounds does not jump in level (set by offline RMS test)
-const STYLE_GAIN = { warm: 1.1, shimmer: 0.85, strings: 1, air: 0.88, ambient: 0.27 };
-// Ambient settings, tuned against a Worship Pad recording: note levels, extra reverb, swell shape and filters
-const AMBIENT = {
-  level: { 0: 1.3, 3: 0.8, 4: 0.8, 7: 1.05, 12: 1.75 },   // chord notes: root, minor/major third, fifth, octave
-  top: [[19, 1.6], [24, 0.26], [31, 0.3]],             // fifth above the octave, two octaves up, and the fifth above that
-  wet: 2, curve: 1.5, hp: 150, lp2: 1.6
-};
+const STYLE_GAIN = { warm: 1.1, shimmer: 0.85, strings: 1, air: 0.88, ambient: 0.28 };
 
 const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -25,13 +19,6 @@ function holdParam(param, t) {
   if (param.cancelAndHoldAtTime) { param.cancelAndHoldAtTime(t); }
   else { param.cancelScheduledValues(t); param.setValueAtTime(v, t); }
   return v;
-}
-
-// Slow swell from silence (Ambient starting with no pad playing): quiet for longer, then blooms, like Worship Pad
-function swellParam(param, to, t0, dur) {
-  const N = 24;
-  param.setValueAtTime(0, t0);
-  for (let i = 1; i <= N; i++) param.linearRampToValueAtTime(to * Math.pow(i / N, AMBIENT.curve), t0 + dur * i / N);
 }
 
 // Equal-power fade between two levels, built from short linear segments (works in every browser)
@@ -76,6 +63,10 @@ function makeNoise(ctx, seconds) {
 }
 
 class PadEngine {
+  // Settings for the Ambient sound (tuned against measurements of studio worship pads)
+  static AMB = { wave: "triangle", cut: 1900, cutRange: 4, hp: 150, pan: 1, jit: 2,
+                 detL: [-24, -5, 14, -45], detR: [-14, 5, 24, 45], wideLv: 0.3, wide2: [-68, 64, -92, 88], wide2Lv: 0.22,
+                 lv: [0.75, 0.45, 1, 0.47, 0.2, 0.22, 0.32, 0.2], wet: 1.2, gain: 0.5 };
   constructor(ctx, dest) {
     this.ctx = ctx;
     this.input = ctx.createGain();
@@ -209,27 +200,35 @@ class PadEngine {
       pre.gain.value = 0.42 / k;
       v.toneSet = (t) => lp.frequency.setTargetAtTime(cut(t), ctx.currentTime, 0.15);
     } else if (style === "ambient") {
-      // Matched to a recording of the Worship Pad app: soft tones around middle C, nothing deep,
-      // dark on top, every note spread wide left and right, lots of reverb
-      const cut = (t) => 600 * Math.pow(10, t);
-      const wave = this.wave("ambient", (n) => [0, 1, 0.22, 0.1, 0.04, 0.02, 0.01][n], 6);
-      const base = key < 6 ? 60 + key : 48 + key;   // C4 .. F4, then F#3 .. B3, so every key sits in the same range
-      const sum = G(1), hp = F("highpass", AMBIENT.hp, 0.5), lp1 = F("lowpass", cut(tone), 0.3), lp2 = F("lowpass", cut(tone) * AMBIENT.lp2, 0.5);
-      sum.connect(hp); hp.connect(lp1); lp1.connect(lp2); lp2.connect(pre); pre.connect(v.wet);   // reverb send after the level trim
-      const ensA = O("sine", 0.17), ga = G(6); ensA.connect(ga);
-      const ensB = O("sine", 0.11), gb = G(6); ensB.connect(gb);
-      const parts = VOICINGS[voicing].semis.map((s) => [s, AMBIENT.level[s]]).concat(AMBIENT.top);
-      parts.forEach(([s, lvl]) => [-1, 1].forEach((side) => {
-        const o = O(wave, hz(base + s), side * 7 + rnd(2)), g = G(0.3 * lvl), p = P(side * 0.95);
-        (side < 0 ? ga : gb).connect(o.detune);
-        o.connect(g); g.connect(p); p.connect(sum);
-      }));
-      v.wetLevel = AMBIENT.wet;
-      v.swell = true;
-      pre.gain.value = 0.6 / Math.sqrt(parts.length);
+      // Modelled on studio worship pads: the chord stacked from middle C up, each note a cloud of detuned
+      // copies split hard left and right (so the two sides never match), a soft top and no bass.
+      const AMB = PadEngine.AMB;
+      const cut = (t) => AMB.cut * Math.pow(AMB.cutRange, t - 0.45);
+      const sum = G(1), hp = F("highpass", AMB.hp, 0.6), lp1 = F("lowpass", cut(tone), 0.55), lp2 = F("lowpass", cut(tone) * 1.25, 0.55);
+      sum.connect(hp); hp.connect(lp1); lp1.connect(lp2); lp2.connect(pre);
+      const base = key < 7 ? 60 + key : 48 + key;                // every key starts between G below middle C and F# above it
+      const busL = G(1), busR = G(1), pl = P(-AMB.pan), pr = P(AMB.pan);   // all copies share one left and one right channel
+      busL.connect(pl); pl.connect(sum); busR.connect(pr); pr.connect(sum);
+      const level = { 0: AMB.lv[0], 7: AMB.lv[1], 12: AMB.lv[2], 19: AMB.lv[3], 24: AMB.lv[4], 31: AMB.lv[5], 3: AMB.lv[6], 4: AMB.lv[6], 15: AMB.lv[7], 16: AMB.lv[7] };
+      const semis = new Set();
+      VOICINGS[voicing].semis.forEach((x) => { semis.add(x); if (x === 7 || x === 12) semis.add(x + 12); if (x === 3 || x === 4) semis.add(x + 12); });
+      if (semis.has(19)) semis.add(31);
+      semis.forEach((x) => {
+        const lvl = level[x] || 0.3;
+        [[busL, AMB.detL], [busR, AMB.detR]].forEach(([bus, dets]) => dets.forEach((ct, j) => {
+          const o = O(AMB.wave, hz(base + x), ct + rnd(AMB.jit)), g = G(lvl * (j === dets.length - 1 ? AMB.wideLv : 1));
+          o.connect(g); g.connect(bus);
+        }));
+        (AMB.wide2 || []).forEach((ct, j) => {                     // an outer ring of copies, further out of tune and quieter
+          const o = O(AMB.wave, hz(base + x), ct + rnd(AMB.jit)), g = G(lvl * AMB.wide2Lv);
+          o.connect(g); g.connect(j % 2 ? busR : busL);
+        });
+      });
+      v.wetLevel = AMB.wet;
+      pre.gain.value = AMB.gain / Math.sqrt(semis.size);
       v.toneSet = (t) => {
         const now = ctx.currentTime, c = cut(t);
-        lp1.frequency.setTargetAtTime(c, now, 0.15); lp2.frequency.setTargetAtTime(c * AMBIENT.lp2, now, 0.15);
+        lp1.frequency.setTargetAtTime(c, now, 0.15); lp2.frequency.setTargetAtTime(c * 1.25, now, 0.15);
       };
     } else { // air: soft "ooh" choir texture
       const cut = (t) => 1200 * Math.pow(6, t);
@@ -254,13 +253,11 @@ class PadEngine {
     return v;
   }
 
-  startVoice(v, fade, fromSilence) {
+  startVoice(v, fade) {
     const t = this.ctx.currentTime + 0.02;
     v.oscs.forEach((o) => o.start(t));
-    // A crossfade stays equal-power so the level holds steady; only a start from silence swells
-    const ramp = v.swell && fromSilence ? (p, to) => swellParam(p, to, t, fade) : (p, to) => fadeParam(p, 0, to, t, fade);
-    ramp(v.env.gain, 1);
-    if (v.wetLevel) ramp(v.wet.gain, v.wetLevel);
+    fadeParam(v.env.gain, 0, 1, t, fade);
+    if (v.wetLevel) fadeParam(v.wet.gain, 0, v.wetLevel, t, fade);
   }
 
   stopVoice(v, fade) {
@@ -275,7 +272,7 @@ class PadEngine {
 
   play(key, style, voicing, tone, fade) {
     const v = this.makeVoice(key, style, voicing, tone);
-    this.startVoice(v, fade, !this.current);
+    this.startVoice(v, fade);
     if (this.current) this.stopVoice(this.current.voice, fade);
     this.current = { key, style, voicing, voice: v };
   }
