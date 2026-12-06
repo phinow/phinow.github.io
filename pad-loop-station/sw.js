@@ -1,5 +1,5 @@
 // Keeps the app working offline. Bump VERSION when files change so phones and laptops pick up the update.
-const VERSION = "pad-loop-station-v13";
+const VERSION = "pad-loop-station-v14";
 const FILES = [
   "./",
   "index.html",

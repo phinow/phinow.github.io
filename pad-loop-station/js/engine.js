@@ -21,6 +21,13 @@ function holdParam(param, t) {
   return v;
 }
 
+// Slow swell from silence (Ambient starting with no pad playing): quiet for longer, then blooms, like Worship Pad
+function swellParam(param, to, t0, dur) {
+  const N = 24;
+  param.setValueAtTime(0, t0);
+  for (let i = 1; i <= N; i++) param.linearRampToValueAtTime(to * Math.pow(i / N, 1.5), t0 + dur * i / N);
+}
+
 // Equal-power fade between two levels, built from short linear segments (works in every browser)
 function fadeParam(param, from, to, t0, dur) {
   const N = 24;
@@ -224,7 +231,7 @@ class PadEngine {
           o.connect(g); g.connect(j % 2 ? busR : busL);
         });
       });
-      v.wetLevel = AMB.wet;
+      v.wetLevel = AMB.wet; v.swell = true;
       pre.gain.value = AMB.gain / Math.sqrt(semis.size);
       v.toneSet = (t) => {
         const now = ctx.currentTime, c = cut(t);
@@ -253,11 +260,13 @@ class PadEngine {
     return v;
   }
 
-  startVoice(v, fade) {
+  startVoice(v, fade, fromSilence) {
     const t = this.ctx.currentTime + 0.02;
     v.oscs.forEach((o) => o.start(t));
-    fadeParam(v.env.gain, 0, 1, t, fade);
-    if (v.wetLevel) fadeParam(v.wet.gain, 0, v.wetLevel, t, fade);
+    // A crossfade stays equal-power so the level holds steady; only a start from silence swells
+    const ramp = v.swell && fromSilence ? (p, to) => swellParam(p, to, t, fade) : (p, to) => fadeParam(p, 0, to, t, fade);
+    ramp(v.env.gain, 1);
+    if (v.wetLevel) ramp(v.wet.gain, v.wetLevel);
   }
 
   stopVoice(v, fade) {
@@ -272,7 +281,7 @@ class PadEngine {
 
   play(key, style, voicing, tone, fade) {
     const v = this.makeVoice(key, style, voicing, tone);
-    this.startVoice(v, fade);
+    this.startVoice(v, fade, !this.current);
     if (this.current) this.stopVoice(this.current.voice, fade);
     this.current = { key, style, voicing, voice: v };
   }
