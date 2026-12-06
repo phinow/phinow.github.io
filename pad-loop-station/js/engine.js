@@ -7,9 +7,15 @@ const VOICINGS = {
   major: { label: "Major", semis: [0, 4, 7, 12] },
   minor: { label: "Minor", semis: [0, 3, 7, 12] }
 };
-const STYLES = { warm: "Warm", shimmer: "Shimmer", strings: "Strings", air: "Air" };
+const STYLES = { warm: "Warm", shimmer: "Shimmer", strings: "Strings", air: "Air", ambient: "Ambient" };
 // Loudness trim per style so switching sounds does not jump in level (set by offline RMS test)
-const STYLE_GAIN = { warm: 1.1, shimmer: 0.85, strings: 1, air: 0.88 };
+const STYLE_GAIN = { warm: 1.1, shimmer: 0.85, strings: 1, air: 0.88, ambient: 0.27 };
+// Ambient settings, tuned against a Worship Pad recording: note levels, extra reverb, swell shape and filters
+const AMBIENT = {
+  level: { 0: 1.3, 3: 0.8, 4: 0.8, 7: 1.05, 12: 1.75 },   // chord notes: root, minor/major third, fifth, octave
+  top: [[19, 1.6], [24, 0.26], [31, 0.3]],             // fifth above the octave, two octaves up, and the fifth above that
+  wet: 2, curve: 1.5, hp: 150, lp2: 1.6
+};
 
 const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -19,6 +25,13 @@ function holdParam(param, t) {
   if (param.cancelAndHoldAtTime) { param.cancelAndHoldAtTime(t); }
   else { param.cancelScheduledValues(t); param.setValueAtTime(v, t); }
   return v;
+}
+
+// Slow swell from silence (Ambient starting with no pad playing): quiet for longer, then blooms, like Worship Pad
+function swellParam(param, to, t0, dur) {
+  const N = 24;
+  param.setValueAtTime(0, t0);
+  for (let i = 1; i <= N; i++) param.linearRampToValueAtTime(to * Math.pow(i / N, AMBIENT.curve), t0 + dur * i / N);
 }
 
 // Equal-power fade between two levels, built from short linear segments (works in every browser)
@@ -195,6 +208,29 @@ class PadEngine {
       const low = O(wave, hz(root - 12), 3), lgn = G(0.3); low.connect(lgn); lgn.connect(sum);
       pre.gain.value = 0.42 / k;
       v.toneSet = (t) => lp.frequency.setTargetAtTime(cut(t), ctx.currentTime, 0.15);
+    } else if (style === "ambient") {
+      // Matched to a recording of the Worship Pad app: soft tones around middle C, nothing deep,
+      // dark on top, every note spread wide left and right, lots of reverb
+      const cut = (t) => 600 * Math.pow(10, t);
+      const wave = this.wave("ambient", (n) => [0, 1, 0.22, 0.1, 0.04, 0.02, 0.01][n], 6);
+      const base = key < 6 ? 60 + key : 48 + key;   // C4 .. F4, then F#3 .. B3, so every key sits in the same range
+      const sum = G(1), hp = F("highpass", AMBIENT.hp, 0.5), lp1 = F("lowpass", cut(tone), 0.3), lp2 = F("lowpass", cut(tone) * AMBIENT.lp2, 0.5);
+      sum.connect(hp); hp.connect(lp1); lp1.connect(lp2); lp2.connect(pre); pre.connect(v.wet);   // reverb send after the level trim
+      const ensA = O("sine", 0.17), ga = G(6); ensA.connect(ga);
+      const ensB = O("sine", 0.11), gb = G(6); ensB.connect(gb);
+      const parts = VOICINGS[voicing].semis.map((s) => [s, AMBIENT.level[s]]).concat(AMBIENT.top);
+      parts.forEach(([s, lvl]) => [-1, 1].forEach((side) => {
+        const o = O(wave, hz(base + s), side * 7 + rnd(2)), g = G(0.3 * lvl), p = P(side * 0.95);
+        (side < 0 ? ga : gb).connect(o.detune);
+        o.connect(g); g.connect(p); p.connect(sum);
+      }));
+      v.wetLevel = AMBIENT.wet;
+      v.swell = true;
+      pre.gain.value = 0.6 / Math.sqrt(parts.length);
+      v.toneSet = (t) => {
+        const now = ctx.currentTime, c = cut(t);
+        lp1.frequency.setTargetAtTime(c, now, 0.15); lp2.frequency.setTargetAtTime(c * AMBIENT.lp2, now, 0.15);
+      };
     } else { // air: soft "ooh" choir texture
       const cut = (t) => 1200 * Math.pow(6, t);
       const src = G(1), fsum = G(1), lp = F("lowpass", cut(tone), 0.5);
@@ -218,11 +254,13 @@ class PadEngine {
     return v;
   }
 
-  startVoice(v, fade) {
+  startVoice(v, fade, fromSilence) {
     const t = this.ctx.currentTime + 0.02;
     v.oscs.forEach((o) => o.start(t));
-    fadeParam(v.env.gain, 0, 1, t, fade);
-    if (v.wetLevel) fadeParam(v.wet.gain, 0, v.wetLevel, t, fade);
+    // A crossfade stays equal-power so the level holds steady; only a start from silence swells
+    const ramp = v.swell && fromSilence ? (p, to) => swellParam(p, to, t, fade) : (p, to) => fadeParam(p, 0, to, t, fade);
+    ramp(v.env.gain, 1);
+    if (v.wetLevel) ramp(v.wet.gain, v.wetLevel);
   }
 
   stopVoice(v, fade) {
@@ -237,7 +275,7 @@ class PadEngine {
 
   play(key, style, voicing, tone, fade) {
     const v = this.makeVoice(key, style, voicing, tone);
-    this.startVoice(v, fade);
+    this.startVoice(v, fade, !this.current);
     if (this.current) this.stopVoice(this.current.voice, fade);
     this.current = { key, style, voicing, voice: v };
   }
