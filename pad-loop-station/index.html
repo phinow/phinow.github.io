@@ -189,6 +189,16 @@ input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
 .trim-start output { min-width: 74px; text-align: center; font-variant-numeric: tabular-nums; font-weight: 600; }
 .trim-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .backup-box { width: min(580px, 100%); }
+.convert-box { width: min(620px, 100%); }
+.convert-opts { display: flex; flex-wrap: wrap; gap: 10px 18px; }
+.convert-opts select { font: inherit; background: var(--raise); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+.convert-list { list-style: none; margin: 0; padding: 0; max-height: 42vh; overflow: auto; display: grid; gap: 6px; }
+.convert-list:empty { display: none; }
+.convert-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+.convert-list .cv-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.convert-list .cv-info { grid-column: 1; color: var(--muted); font-size: 13px; }
+.convert-list .cv-info.bad { color: var(--ink); }
+.convert-list .tool { grid-column: 2; grid-row: 1 / span 2; }
 .trim-box p.backup-status { color: var(--ink); font-weight: 500; }
 .btn.due::after { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ink); margin-left: 7px; vertical-align: 1px; }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -317,6 +327,7 @@ button, .key, .seg button { touch-action: manipulation; -webkit-tap-highlight-co
           <output id="loop-vol-out" for="loop-vol"></output>
         </div>
         <span id="add-slot-wrap"></span>
+        <button class="btn" id="convert-btn">Convert to WAV</button>
         <label class="btn strong" for="file-in">Add loop files</label>
       </div>
       <input type="file" id="file-in" accept="audio/*,.mp3,.wav,.m4a,.aac,.aif,.aiff,.aifc,.flac,.ogg,.caf" multiple class="sr">
@@ -451,6 +462,27 @@ button, .key, .seg button { touch-action: manipulation; -webkit-tap-highlight-co
       <button class="btn strong" id="backup-restore">Replace with backup</button>
     </div>
     <input type="file" id="backup-file" accept=".loopadicious" class="sr" tabindex="-1" aria-hidden="true">
+  </div>
+</div>
+<div class="trimmer" id="convert" hidden role="dialog" aria-modal="true" aria-labelledby="convert-title">
+  <div class="trim-box convert-box">
+    <h2 id="convert-title">Convert to WAV</h2>
+    <p>Turn MP3, MP4 (audio or video), M4A and other audio files into WAV. It all happens on this device; nothing is uploaded.</p>
+    <div class="convert-opts">
+      <label class="bpm-field">Sample rate
+        <select id="convert-rate"><option value="file">Same as the file</option><option value="44100">44.1 kHz</option><option value="48000">48 kHz</option></select>
+      </label>
+      <label class="bpm-field">Quality
+        <select id="convert-bits"><option value="16">16-bit (CD)</option><option value="24">24-bit</option></select>
+      </label>
+    </div>
+    <ul class="convert-list" id="convert-list"></ul>
+    <div class="trim-actions">
+      <button class="btn" id="convert-close">Close</button>
+      <button class="btn" id="convert-save-all" hidden>Save all</button>
+      <label class="btn strong" for="convert-in">Choose files</label>
+    </div>
+    <input type="file" id="convert-in" accept="audio/*,video/*,.mp3,.mp4,.m4a,.mov,.m4v,.aac,.wav,.ogg,.opus,.webm,.flac,.aif,.aiff" multiple class="sr">
   </div>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>

@@ -928,6 +928,121 @@ function bindSlider(id, get, set, show) {
 }
 
 /* ----- Start up ----- */
+/* ----- Convert to WAV: MP3, MP4 (audio or video), M4A and others, all on this device ----- */
+// The file's own sample rate, read from its header, so "Same as the file" changes nothing but the format
+function fileRate(bytes, name) {
+  const b = new Uint8Array(bytes), n = b.length, u32 = (i) => (b[i] << 24 | b[i + 1] << 16 | b[i + 2] << 8 | b[i + 3]) >>> 0;
+  const ok = (r) => (r >= 8000 && r <= 192000 ? r : null);
+  const tag = (i, t) => t.split("").every((ch, k) => b[i + k] === ch.charCodeAt(0));
+  if (tag(0, "RIFF") && tag(8, "WAVE")) {                       // WAV: find the fmt chunk
+    for (let i = 12; i + 8 < n && i < 4096;) { const sz = b[i + 4] | b[i + 5] << 8 | b[i + 6] << 16 | b[i + 7] << 24; if (tag(i, "fmt ")) return ok(b[i + 12] | b[i + 13] << 8 | b[i + 14] << 16 | b[i + 15] << 24); i += 8 + sz + (sz & 1); }
+  }
+  if (tag(0, "fLaC")) return ok(b[18] << 12 | b[19] << 4 | b[20] >> 4);
+  if (tag(0, "OggS")) {                                          // Ogg: Vorbis says its rate; Opus always plays at 48 kHz
+    for (let i = 0; i < Math.min(n - 16, 512); i++) {
+      if (b[i] === 1 && tag(i + 1, "vorbis")) return ok(b[i + 12] | b[i + 13] << 8 | b[i + 14] << 16 | b[i + 15] << 24);
+      if (tag(i, "OpusHead")) return 48000;
+    }
+    return null;
+  }
+  for (let i = 4; i < Math.min(n - 40, 64 << 20); i++) {         // MP4, M4A, MOV: the AAC or ALAC sample entry
+    if ((b[i] === 0x6d && tag(i, "mp4a")) || (b[i] === 0x61 && tag(i, "alac"))) {
+      const sz = u32(i - 4);
+      if (sz >= 36 && sz < 4096) { const r = ok(b[i + 28] << 8 | b[i + 29]); if (r) return r; }
+    }
+  }
+  if (!(/\.mp3$/i.test(name) || tag(0, "ID3") || (b[0] === 0xFF && (b[1] & 0xE0) === 0xE0))) return null;
+  let i = 0;                                                     // MP3: the first frame header
+  if (tag(0, "ID3")) i = 10 + ((b[6] & 127) << 21 | (b[7] & 127) << 14 | (b[8] & 127) << 7 | (b[9] & 127)) + (b[5] & 0x10 ? 10 : 0);
+  for (const end = Math.min(n - 4, i + 65536); i < end; i++) {
+    if (b[i] === 0xFF && (b[i + 1] & 0xE0) === 0xE0) {
+      const ver = (b[i + 1] >> 3) & 3, layer = (b[i + 1] >> 1) & 3, sri = (b[i + 2] >> 2) & 3;
+      if (layer && ver !== 1 && sri !== 3) return [44100, 48000, 32000][sri] / (ver === 3 ? 1 : ver === 2 ? 2 : 4);
+    }
+  }
+  return null;
+}
+function wavBytes(chs, sr, bits) {
+  const nch = chs.length, n = chs[0].length, bps = bits / 8, size = n * nch * bps;
+  const out = new ArrayBuffer(44 + size), v = new DataView(out);
+  const w = (o, t) => { for (let k = 0; k < t.length; k++) v.setUint8(o + k, t.charCodeAt(k)); };
+  w(0, "RIFF"); v.setUint32(4, 36 + size, true); w(8, "WAVE"); w(12, "fmt "); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, nch, true); v.setUint32(24, sr, true); v.setUint32(28, sr * nch * bps, true);
+  v.setUint16(32, nch * bps, true); v.setUint16(34, bits, true); w(36, "data"); v.setUint32(40, size, true);
+  let o = 44;
+  for (let i = 0; i < n; i++) for (let c = 0; c < nch; c++) {
+    let x = chs[c][i]; x = x > 1 ? 1 : x < -1 ? -1 : x;
+    if (bits === 16) { v.setInt16(o, Math.round(x * 32767), true); o += 2; }
+    else { const y = Math.round(x * 8388607); v.setUint8(o, y & 255); v.setUint8(o + 1, (y >> 8) & 255); v.setUint8(o + 2, (y >> 16) & 255); o += 3; }
+  }
+  return out;
+}
+// Decodes one file and returns { blob, name, seconds, rate, channels }
+async function convertToWav(file, rateChoice, bits) {
+  const bytes = await file.arrayBuffer();
+  const rate = rateChoice === "file" ? (fileRate(bytes, file.name) || 44100) : Number(rateChoice);
+  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const oc = new OAC(2, 1, rate);
+  const buf = await new Promise((res, rej) => { const p = oc.decodeAudioData(bytes.slice(0), res, rej); if (p && p.then) p.then(res, rej); });
+  let chs;
+  if (buf.numberOfChannels <= 2) {
+    // the same start and end clean-up the app uses for loops, so a converted loop matches the original
+    const t = trimLossyPadding(buf, file.name, bytes);
+    chs = t.R ? [t.L, t.R] : [t.L];
+  } else chs = Array.from({ length: Math.min(8, buf.numberOfChannels) }, (_, c) => buf.getChannelData(c));
+  const blob = new Blob([wavBytes(chs, rate, bits)], { type: "audio/wav" });
+  return { blob, name: file.name.replace(/\.[^.]+$/, "") + ".wav", seconds: chs[0].length / rate, rate, channels: chs.length };
+}
+const convertDone = [];
+function openConvert() { $("#convert").hidden = false; $("#convert-close").focus(); }
+function closeConvert() { $("#convert").hidden = true; }
+function saveBlob(blob, name) {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 120000);
+}
+async function convertFiles(files) {
+  const list = $("#convert-list"), rate = $("#convert-rate").value, bits = Number($("#convert-bits").value);
+  for (const f of files) {
+    const li = document.createElement("li"), nm = document.createElement("span"), info = document.createElement("span"), save = document.createElement("button");
+    nm.className = "cv-name"; nm.textContent = f.name.replace(/\.[^.]+$/, "") + ".wav";
+    info.className = "cv-info"; info.textContent = "Converting…";
+    save.className = "tool"; save.textContent = "Save"; save.disabled = true;
+    li.append(nm, info, save); list.append(li); li.scrollIntoView({ block: "nearest" });
+    try {
+      const r = await convertToWav(f, rate, bits);
+      const mins = Math.floor(r.seconds / 60), secs = Math.round(r.seconds % 60);
+      info.textContent = `${mins}:${String(secs).padStart(2, "0")} · ${r.rate / 1000} kHz · ${bits}-bit · ${r.channels === 1 ? "mono" : "stereo"} · ${sizeText(r.blob.size)}`;
+      save.disabled = false; save.addEventListener("click", () => saveBlob(r.blob, r.name));
+      convertDone.push(r);
+    } catch (e) {
+      info.textContent = "Couldn't read this file: it may have no sound, or this browser can't open its format."; info.classList.add("bad");
+      save.remove();
+    }
+  }
+  $("#convert-save-all").hidden = convertDone.length < 2;
+}
+async function saveAllConverted() {
+  if (!convertDone.length) return;
+  if (window.showDirectoryPicker) {                // pick one folder and save them all into it
+    let dir = null;
+    try { dir = await window.showDirectoryPicker({ mode: "readwrite" }); } catch (e) { if (e && e.name === "AbortError") return; }
+    if (dir) {
+      try {
+        for (const r of convertDone) { const fh = await dir.getFileHandle(r.name, { create: true }); const w = await fh.createWritable(); await w.write(r.blob); await w.close(); }
+        toast(`Saved ${plural(convertDone.length, "WAV file")} to the folder you picked.`); return;
+      } catch (e) { /* fall back to downloads */ }
+    }
+  }
+  convertDone.forEach((r, i) => setTimeout(() => saveBlob(r.blob, r.name), i * 400));
+  toast(`Saving ${plural(convertDone.length, "WAV file")} to your Downloads folder.`);
+}
+$("#convert-btn").addEventListener("click", openConvert);
+$("#convert-close").addEventListener("click", closeConvert);
+$("#convert-save-all").addEventListener("click", saveAllConverted);
+$("#convert-in").addEventListener("change", (e) => { const fs = [...e.target.files]; e.target.value = ""; if (fs.length) convertFiles(fs); });
+$("#convert").addEventListener("click", (e) => { if (e.target.id === "convert") closeConvert(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#convert").hidden) { e.stopPropagation(); closeConvert(); } }, true);
+
 /* ----- Backup: every loop and setting in one file, to keep safe or to set up another computer ----- */
 // File layout: 16-byte tag, 4-byte header length, JSON header (settings and each loop's details), then each loop file's bytes.
 const BK_MAGIC = "LOOPADICIOUS-BK1", BK_DONE = "loopadicious:restored";
@@ -1124,7 +1239,7 @@ async function init() {
   });
   document.addEventListener("keydown", (e) => {
     const tag = (e.target.tagName || "").toLowerCase();
-    if (tag === "input" || tag === "textarea" || tag === "select" || !$("#trimmer").hidden || !$("#backup").hidden) return;
+    if (tag === "input" || tag === "textarea" || tag === "select" || !$("#trimmer").hidden || !$("#backup").hidden || !$("#convert").hidden) return;
     if (e.code === "Space") { e.preventDefault(); if (!e.repeat && lib.length) togglePlay(); }
     if (e.key === "Escape") stopPad();
     if (/^[1-9]$/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) {
