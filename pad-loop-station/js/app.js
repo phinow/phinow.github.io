@@ -480,6 +480,7 @@ function renderSlots() {
   renderBackupBtn();
   const head = $("#add-slot-wrap");
   if (head && !head.querySelector("form")) { head.textContent = ""; head.append(addSlotButton(GROUPS[2])); }
+  if (S.slots.length !== fitSlots) queueFit();   // a slot was added or removed
 }
 
 function slotCard(slot, num, heard) {
@@ -908,6 +909,28 @@ function renderPadState() {
   document.dispatchEvent(new Event("padchange"));   // the Chords section spells notes for the pad's key
 }
 
+/* ----- One screen -----
+   Keeps the whole app visible at any window size or browser zoom, with nothing cut off and no scrolling.
+   It tries the roomy layout first, then two tighter ones, and shrinks the app only if it still does not fit.
+   Phones are left alone: there the page scrolls. Nothing here touches sound. */
+const PHONE = matchMedia("(max-width: 560px), (pointer: coarse) and (max-width: 700px), (pointer: coarse) and (max-height: 500px)");
+let fitQueued = 0, fitSlots = 0;
+function fit() {
+  const root = document.documentElement;
+  const set = (dense, size) => { root.dataset.dense = dense; root.style.setProperty("--fit", size); };
+  fitSlots = S.slots ? S.slots.length : 0;
+  root.toggleAttribute("data-flow", PHONE.matches);
+  set(0, 1);
+  if (PHONE.matches) return;
+  const boxes = [...document.querySelectorAll(".panel, .top, .chords, .deck, .deck-wide, .head-tools, .seg, .foot")].filter((b) => b.offsetParent);
+  const tooBig = () => boxes.some((b) => b.scrollHeight > b.clientHeight + 1 || b.scrollWidth > b.clientWidth + 1) || document.body.scrollWidth > innerWidth + 1;
+  for (const dense of [0, 1, 2]) { set(dense, 1); if (!tooBig()) return; }
+  for (let size = 0.96; size > 0.4; size -= 0.04) { set(2, size.toFixed(2)); if (!tooBig()) return; }
+}
+function queueFit() { if (!fitQueued) fitQueued = requestAnimationFrame(() => { fitQueued = 0; fit(); }); }
+window.addEventListener("resize", queueFit);
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(queueFit);
+
 /* ----- Small helpers ----- */
 function applyTheme() {
   document.documentElement.dataset.theme = S.invert ? "light" : "dark";
@@ -1220,6 +1243,7 @@ async function init() {
     try { localStorage.setItem("pad-loop-station:view", show ? "full" : "pads"); } catch (e) { /* not saved */ }
     sw.setAttribute("aria-checked", String(show));
     renderSlots();
+    fit();
   });
   // iPhones grey out files whose type they don't know, so let the backup picker show every file there
   if (IOS) $("#backup-file").removeAttribute("accept");
@@ -1259,6 +1283,7 @@ async function init() {
   updatePill();
   renderTempo();
   renderSlots();
+  fit();
   if (await DB.open()) {
     const recs = (await DB.all()) || [];
     recs.sort((a, b) => (a.added || 0) - (b.added || 0));

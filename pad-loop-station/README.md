@@ -16,6 +16,7 @@ Loop + pad + delicious. A black and white web app for church: loops on the left,
 - **Convert to WAV:** the button next to Add loop files. Pick MP3, MP4 (audio or video), M4A, OGG and other files and each comes back as a WAV to save (or Save all into one folder). Sample rate is the file's own by default (or 44.1 / 48 kHz), 16-bit or 24-bit. It runs on the device; nothing is uploaded. The start and end clean-up is the same one the app uses for loops, so a converted loop lines up exactly.
 - **Invert colours:** the button at the top switches between white on black and black on white. It remembers your choice.
 - **Chords:** the **Chords** switch at the top opens a slim strip that names the chord you are playing on a MIDI keyboard, with its notes, a small piano and your last eight chords. Connect the keyboard by USB, press **Connect keyboard** and allow MIDI. After that it connects by itself. Note names follow the pad's key, or pick a key. It only shows what you play: it makes no sound and does not touch the loops or pads. Works in Chrome and Edge on a computer; iPhones and iPads have no MIDI in the browser, so the switch is hidden there.
+- **Always one screen:** on a computer or tablet the whole app stays visible at any window size or browser zoom, with nothing cut off and no scrolling. It packs tighter first, then shrinks if it has to. Phones still scroll.
 - **Works offline:** after you open it once, it opens with no internet.
 
 ## Open it

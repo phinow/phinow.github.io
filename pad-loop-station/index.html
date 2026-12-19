@@ -18,7 +18,10 @@ try {
   var q = new URLSearchParams(location.search).get("view"), v = localStorage.getItem("pad-loop-station:view");
   if (q === "pads" || q === "full") { v = q; localStorage.setItem("pad-loop-station:view", q); }
   if (q === "auto") { v = null; localStorage.removeItem("pad-loop-station:view"); }
-  if (v !== "pads" && v !== "full") v = matchMedia("(max-width: 700px), (pointer: coarse) and (max-height: 500px)").matches ? "pads" : "full";
+  // Phones scroll; everything else keeps the whole app on one screen (see fit() in js/app.js)
+  var phone = matchMedia("(max-width: 560px), (pointer: coarse) and (max-width: 700px), (pointer: coarse) and (max-height: 500px)").matches;
+  if (phone) document.documentElement.dataset.flow = "";
+  if (v !== "pads" && v !== "full") v = phone ? "pads" : "full";
   document.documentElement.dataset.view = v;
 } catch (e) { document.documentElement.dataset.view = "full"; }</script>
 <style>
@@ -104,11 +107,6 @@ button { cursor: pointer; }
 /* Make room: the tagline goes when the header would wrap, and slots may sit a little shorter */
 :root.chords-on .brand p { display: none; }
 @media (max-width: 1400px) { :root.has-midi .brand p { display: none; } }
-@media (min-width: 901px) and (max-width: 1400px) { :root.chords-on .brand h1 { font-size: 30px; } }
-@media (min-width: 901px) and (max-height: 780px) { :root.chords-on .slot-main { padding-block: 4px; gap: 1px; } :root.chords-on .chords { margin-top: 10px; padding-block: 6px; } }
-:root.chords-on .station { padding-top: 10px; }
-:root.chords-on .slot { min-height: 68px; }
-:root.chords-on .group-row { grid-auto-rows: minmax(68px, 1fr); }
 @media (max-width: 900px) {
   .chords { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .ch-side { max-width: none; }
@@ -244,13 +242,112 @@ input[type="range"] { width: 100%; accent-color: var(--ink); margin: 0; }
 .btn.due::after { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ink); margin-left: 7px; vertical-align: 1px; }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
-/* Small or short screens: let the page scroll instead of squeezing */
-@media (max-width: 900px), (max-height: 600px) {
-  body { display: block; overflow: auto; height: auto; }
-  .station { grid-template-columns: 1fr; }
-  .panel { overflow: visible; }
-  .keys { min-height: 0; }
-  .key { aspect-ratio: 1.3 / 1; }
+/* Phones: let the page scroll instead of squeezing */
+:where(:root[data-flow]) body { display: block; overflow: auto; height: auto; }
+:where(:root[data-flow]) .station { grid-template-columns: 1fr; }
+:where(:root[data-flow]) .panel { overflow: visible; }
+:where(:root[data-flow]) .keys { min-height: 0; }
+:where(:root[data-flow]) .key { aspect-ratio: 1.3 / 1; }
+
+/* Everything else: one screen at any size or browser zoom.
+   fit() in js/app.js packs tighter first (data-dense 0, 1, 2) and only then shrinks the app (--fit). */
+:root { --fit: 1; }
+.tight { display: none; }
+:root:not([data-flow]) :is(.top, .chords, .station, .foot) { zoom: var(--fit); }
+:root:not([data-flow]) .slot-main { container-type: inline-size; }
+:where(:root:not([data-flow])) .slot-label { font-size: clamp(13px, calc((100cqi - 30px) / 4.7), 26px); }
+:where(:root:not([data-flow])) :is(.slot-meta, .slot.empty .slot-file) { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 900px) and (orientation: portrait) {
+  :root:not([data-flow]) .station { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1.1fr) minmax(0, 1fr); }
+}
+:root:is([data-dense="1"], [data-dense="2"]) {
+  .brand p, .long-label, .roomy, .slot-meta, .pill { display: none; }
+  .short-label, .tight { display: inline; }
+  .top { padding-block: 6px; gap: 6px 16px; }
+  .brand h1 { font-size: 26px; }
+  .top-controls { gap: 6px 10px; }
+  .top-controls .btn, .head-tools .btn { padding: 4px 10px; font-size: 13px; }
+  .station { padding-block: 8px; gap: 10px; }
+  .panel { padding: 8px 12px; gap: 7px; }
+  .panel-head { gap: 4px 10px; }
+  .panel-head h2, .ch-side h2 { font-size: 19px; }
+  .head-tools { flex-wrap: nowrap; }
+  .head-tools .slider-row { grid-template-columns: auto 72px 34px; }
+  .slots, .group-row { gap: 6px; }
+  .group-row { grid-auto-rows: minmax(44px, 1fr); grid-template-columns: 16px repeat(3, minmax(0, 1fr)); }
+  .group-row h3 { font-size: 11px; letter-spacing: 0.08em; }
+  .slot { min-height: 44px; }
+  .slot-main { padding: 3px 26px 3px 8px; gap: 0; }
+  .slot-top { gap: 6px; }
+  .slot-num { width: 18px; height: 18px; font-size: 12px; border-radius: 5px; }
+  .slot-label { font-size: clamp(13px, calc((100cqi - 24px) / 4.7), 24px); }
+  .slot-file { font-size: 12px; -webkit-line-clamp: 1; }
+  .more { top: 2px; right: 2px; width: 24px; height: 24px; }
+  .deck { padding: 6px 10px; gap: 4px 12px; }
+  .play { width: 54px; height: 54px; font-size: 16px; }
+  .nudge { width: 32px; height: 32px; }
+  .readout { min-width: 92px; }
+  .readout .num { font-size: 34px; }
+  .tempo-row { gap: 6px; }
+  .tempo-actions { flex-wrap: nowrap; gap: 4px; }
+  .tempo-actions .tool { padding: 4px 7px; font-size: 12px; white-space: nowrap; }
+  .deck-wide { gap: 4px 12px; flex-wrap: nowrap; }
+  .deck .seg { flex: none; flex-wrap: nowrap; }
+  .deck .seg button { padding-inline: 8px; }
+  .bar-count { min-width: 62px; white-space: nowrap; }
+  .progress { min-width: 0; flex: 1 1 0; }
+  .beats { gap: 4px; }
+  .beats span { width: 11px; height: 11px; }
+  .seg button { padding: 4px 9px; white-space: nowrap; }
+  .stop-pads { padding: 3px 12px; font-size: 16px; }
+  .keys { flex: 1 1 0; min-height: 0; gap: 6px; }
+  .key { min-height: 38px; gap: 0; padding: 0 4px; border-radius: 9px; }
+  .key .main { font-size: clamp(22px, min(3vw, 5.4vh), 44px); }
+  .pad-opts { gap: 5px 14px; }
+  .pad-opts > div { display: flex; align-items: center; gap: 8px; }
+  .pad-opts .label { margin: 0; }
+  .pad-sliders { gap: 4px 18px; }
+  .pad-sliders .slider-row { grid-template-columns: 62px minmax(0, 1fr) 44px; font-size: 12px; }
+  .foot { padding-bottom: 4px; flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+  .foot > span:nth-child(2) { display: none; }
+  .chords { margin-top: 8px; padding: 4px 12px; gap: 4px 16px; }
+  .ch-name { font-size: 36px; }
+  .ch-piano { height: 46px; }
+  .ch-side { gap: 2px; }
+  .ch-status { -webkit-line-clamp: 2; }
+  .ch-more { gap: 3px; }
+  .ch-recent { height: 26px; }
+  .ch-recent span { font-size: 15px; padding: 0 8px; }
+  .ch-more-head .tool { padding: 1px 6px; }
+}
+:root[data-dense="2"] {
+  .foot, .tempo-note, .pad-opts .label { display: none; }
+  .station { padding-block: 6px; }
+  .panel { padding: 6px 10px; gap: 5px; }
+  .slots, .group-row { gap: 4px; }
+  .group-row { grid-auto-rows: minmax(30px, 1fr); }
+  .group-row h3 { font-size: 9px; letter-spacing: 0.04em; }
+  .slot { min-height: 30px; border-radius: 8px; }
+  .slot-main { padding-block: 0; }
+  .slot-label { font-size: clamp(13px, calc((100cqi - 24px) / 4.7), 19px); }
+  .slot-file { font-size: 11px; line-height: 1.15; }
+  .slot.empty .slot-file { display: none; }
+  .play { width: 46px; height: 46px; font-size: 14px; border-width: 2px; }
+  .nudge { width: 28px; height: 28px; }
+  .readout .num { font-size: 28px; }
+  .readout { min-width: 78px; }
+  .key { min-height: 28px; }
+  .key .alt { font-size: 9px; line-height: 1; min-height: 0; }
+  .key .main { font-size: clamp(18px, min(2.8vw, 5vh), 34px); }
+  .ch-now { display: flex; align-items: baseline; gap: 10px; }
+  .ch-notes { font-size: 12px; }
+  .ch-name { font-size: 30px; }
+  .ch-piano { height: 36px; }
+  .ch-side { flex-direction: row; align-items: center; gap: 8px; max-width: 230px; }
+  .ch-status { -webkit-line-clamp: 1; }
+  .ch-more { flex-direction: row-reverse; align-items: center; gap: 6px; }
+  .ch-more-head .label { display: none; }
+  .ch-recent { flex: 1; min-width: 0; }
 }
 
 
@@ -268,7 +365,7 @@ button, .key, .seg button { touch-action: manipulation; -webkit-tap-highlight-co
 .short-label { display: none; }
 
 /* Phones: loops and pads on one page, compact */
-@media (max-width: 700px) {
+@media (max-width: 560px), (max-width: 700px) and (pointer: coarse) {
   .brand p, .top-controls .slider-row, .pill, .long-label { display: none; }
   .short-label { display: inline; }
   .brand h1 { font-size: 22px; }
@@ -305,7 +402,7 @@ button, .key, .seg button { touch-action: manipulation; -webkit-tap-highlight-co
 
 /* Pads only: phones, or any device opened with ?view=pads */
 .pads-foot { display: none; }
-:root[data-view="pads"] body { display: flex; flex-direction: column; overflow: auto; height: auto; min-height: 100%; }
+:root[data-view="pads"][data-flow] body { display: flex; flex-direction: column; overflow: auto; height: auto; min-height: 100%; }
 :root[data-view="pads"] .loops-panel,
 :root[data-view="pads"] .brand p,
 :root[data-view="pads"] .top-controls .slider-row,
@@ -317,19 +414,20 @@ button, .key, .seg button { touch-action: manipulation; -webkit-tap-highlight-co
 :root[data-view="pads"] .top { flex-wrap: nowrap; padding: 10px 14px; }
 :root[data-view="pads"] .brand h1 { font-size: 22px; }
 :root[data-view="pads"] .top-controls .btn { padding: 6px 10px; font-size: 13px; }
-:root[data-view="pads"] .station { grid-template-columns: minmax(0, 1fr); flex: 1 0 auto; width: 100%; max-width: 760px; margin: 0 auto; box-sizing: border-box; padding: 10px 12px; }
-:root[data-view="pads"] .panel { overflow: visible; gap: 12px; }
+:root[data-view="pads"] .station { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); width: 100%; max-width: 1100px; margin: 0 auto; box-sizing: border-box; padding: 10px 12px; }
+:root[data-view="pads"][data-flow] .station { flex: 1 0 auto; max-width: 760px; grid-template-rows: auto; }
+:root[data-view="pads"][data-flow] .panel { overflow: visible; gap: 12px; }
 :root[data-view="pads"] .pads-panel .panel-head { flex-wrap: wrap; }
-:root[data-view="pads"] .keys { flex: none; min-height: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: auto; }
-:root[data-view="pads"] .key { aspect-ratio: 1.35 / 1; min-height: 64px; }
-:root[data-view="pads"] .key .main { font-size: 34px; }
-:root[data-view="pads"] .pad-opts, :root[data-view="pads"] .pad-sliders { display: grid; grid-template-columns: minmax(0, 1fr); }
-:root[data-view="pads"] .seg { display: flex; }
-:root[data-view="pads"] .seg button { flex: 1 1 0; padding: 10px 6px; font-size: 14px; }
+:root[data-view="pads"][data-flow] .keys { flex: none; min-height: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: auto; }
+:root[data-view="pads"][data-flow] .key { aspect-ratio: 1.35 / 1; min-height: 64px; }
+:root[data-view="pads"][data-flow] .key .main { font-size: 34px; }
+:root[data-view="pads"][data-flow] .pad-opts, :root[data-view="pads"][data-flow] .pad-sliders { display: grid; grid-template-columns: minmax(0, 1fr); }
+:root[data-view="pads"][data-flow] .seg { display: flex; }
+:root[data-view="pads"][data-flow] .seg button { flex: 1 1 0; padding: 10px 6px; font-size: 14px; }
 @media (orientation: landscape) and (min-width: 560px) {
-  :root[data-view="pads"] .keys { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  :root[data-view="pads"] .key { aspect-ratio: 1.7 / 1; }
-  :root[data-view="pads"] .pad-opts, :root[data-view="pads"] .pad-sliders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :root[data-view="pads"][data-flow] .keys { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  :root[data-view="pads"][data-flow] .key { aspect-ratio: 1.7 / 1; }
+  :root[data-view="pads"][data-flow] .pad-opts, :root[data-view="pads"][data-flow] .pad-sliders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
@@ -392,8 +490,8 @@ button, .key, .seg button { touch-action: manipulation; -webkit-tap-highlight-co
           <output id="loop-vol-out" for="loop-vol"></output>
         </div>
         <span id="add-slot-wrap"></span>
-        <button class="btn" id="convert-btn">Convert to WAV</button>
-        <label class="btn strong" for="file-in">Add loop files</label>
+        <button class="btn" id="convert-btn"><span class="roomy">Convert to WAV</span><span class="tight">Convert</span></button>
+        <label class="btn strong" for="file-in"><span class="roomy">Add loop files</span><span class="tight">Add files</span></label>
       </div>
       <input type="file" id="file-in" accept="audio/*,.mp3,.wav,.m4a,.aac,.aif,.aiff,.aifc,.flac,.ogg,.caf" multiple class="sr">
       <input type="file" id="slot-file-in" accept="audio/*,.mp3,.wav,.m4a,.aac,.aif,.aiff,.aifc,.flac,.ogg,.caf" class="sr" tabindex="-1" aria-hidden="true">

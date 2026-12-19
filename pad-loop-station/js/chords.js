@@ -153,6 +153,7 @@ const noteNames = (key) => NOTE_SETS[KEY_NAMES[key] || "plain"];
     statusEl.classList.toggle("on", !!list.length);
     statusEl.textContent = problem || (asking ? "Press Allow when the browser asks" : !midi ? "" : list.length ? [...new Set(list.map((i) => i.name || "MIDI keyboard"))].join(", ") : "Plug in your keyboard by USB");
     statusEl.title = statusEl.textContent;
+    queueFit();
   }
   async function connect() {
     if (asking || midi) return;
@@ -175,6 +176,7 @@ const noteNames = (key) => NOTE_SETS[KEY_NAMES[key] || "plain"];
     sect.hidden = !on;
     sw.setAttribute("aria-checked", String(on));
     document.documentElement.classList.toggle("chords-on", on);
+    queueFit();
     attach();
     if (on && !midi) connectIfAllowed();
   }
