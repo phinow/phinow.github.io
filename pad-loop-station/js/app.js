@@ -905,6 +905,7 @@ function renderPadState() {
     ? `Playing <strong></strong>`
     : "Pad is off";
   if (cur) $("#pad-status strong").textContent = `${KEYS[cur.key]} · ${STYLES[cur.style]} · ${VOICINGS[cur.voicing].label}`;
+  document.dispatchEvent(new Event("padchange"));   // the Chords section spells notes for the pad's key
 }
 
 /* ----- Small helpers ----- */
