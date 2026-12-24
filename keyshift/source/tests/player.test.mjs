@@ -59,13 +59,16 @@ assert.equal(player.playing, false);
 // Chrome may interrupt output when the tab loses focus during transcription.
 player.ctx.state = 'interrupted';
 await player.ensureContext();
-assert.equal(player.ctx.state, 'running', 'interrupted output is resumed');
+assert.equal(player.ctx.state, 'interrupted', 'audio remains locked until an explicit Play tap');
+await player.play();
+assert.equal(player.ctx.state, 'running', 'Play tap resumes interrupted Chrome audio');
+player.pause();
 // A visible user action should rebuild the audio context without requiring re-upload.
 const before = player.ctx;
 await player.resetAudioOutput();
 assert.notEqual(player.ctx, before, 'sound recovery creates a fresh output context');
 assert.equal(player.audio.length, 24000, 'uploaded audio remains available');
 await player.play();
-assert.equal(starts, 2, 'audio plays again after recovery');
+assert.equal(starts, 3, 'audio plays again after recovery');
 player.pause();
 console.log('Mobile native audio playback and sound recovery tests passed');
