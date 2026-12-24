@@ -4,7 +4,7 @@
 // the graphics chip at once, which runs out of memory on long files. This file runs the same model
 // with the same windowing, a few windows at a time, and frees each tensor as soon as it is read.
 import * as tf from '@tensorflow/tfjs';
-import { outputToNotesPoly, noteFramesToTime } from '@spotify/basic-pitch';
+import { decodeQuick } from './quickNotes.js';
 
 // Same constants as Basic Pitch.
 const SR = 22050;
@@ -14,7 +14,11 @@ const N_OVERLAP_FRAMES = 30;
 const OVERLAP_SAMPLES = N_OVERLAP_FRAMES * FFT_HOP;
 const HOP = N_SAMPLES - OVERLAP_SAMPLES;    // 36164
 const HALF_OVERLAP = N_OVERLAP_FRAMES / 2;
-const FPS = Math.floor(SR / FFT_HOP);        // 86
+const ROWS = 172 - N_OVERLAP_FRAMES;
+// Each window keeps 142 frames. Account for the partial hop at its end.
+export function timeAt(frame) {
+  return (Math.floor(frame / ROWS) * HOP + (frame % ROWS) * FFT_HOP) / SR;
+}
 const OUT_FRAMES = 'Identity_1';
 const OUT_ONSETS = 'Identity_2';
 export const MODEL_RATE = SR;
@@ -66,21 +70,13 @@ export function tensorCount() {
   return tf.memory().numTensors;
 }
 
-// Sensitivity presets: onset threshold, frame threshold, minimum note length (frames at ~86 fps).
-export const SENSITIVITY = {
-  low: { onset: 0.6, frame: 0.4, minLen: 14 },
-  normal: { onset: 0.5, frame: 0.3, minLen: 11 },
-  high: { onset: 0.35, frame: 0.25, minLen: 8 },
-};
-
 // Run the model over mono audio at 22050 Hz. Returns { frames, onsets } as arrays of rows.
 async function evaluate(model, audio, batch, onWindow, shouldStop) {
   const padded = new Float32Array(OVERLAP_SAMPLES / 2 + audio.length);
   padded.set(audio, OVERLAP_SAMPLES / 2);
   const nWindows = Math.ceil(padded.length / HOP);
-  const nOut = Math.floor(audio.length * (FPS / SR));
+  const nOut = Math.ceil(audio.length * ROWS / HOP);
   const frames = [], onsets = [];
-  const perWindow = 172 - 2 * HALF_OVERLAP;
   for (let w0 = 0; w0 < nWindows && frames.length < nOut; w0 += batch) {
     if (shouldStop && shouldStop()) return null;
     const b = Math.min(batch, nWindows - w0);
@@ -107,7 +103,7 @@ async function evaluate(model, audio, batch, onWindow, shouldStop) {
       }
     }
     onWindow && onWindow(Math.min(1, (w0 + b) / nWindows));
-    if (rows !== perWindow) { /* model shape differs from the expected 172 frames; rows used as given */ }
+    if (rows !== ROWS || bins !== 88) throw new Error('Unexpected Basic Pitch output shape.');
   }
   return { frames, onsets };
 }
@@ -125,12 +121,5 @@ export async function transcribe(model, audio22k, sensitivity, onProgress, shoul
   if (!out) return null;
   const { frames, onsets } = out;
   if (!frames.length) return [];
-  const cfg = SENSITIVITY[sensitivity] || SENSITIVITY.normal;
-  // Piano range only: A0 (27.5 Hz) to C8 (4186 Hz).
-  // Melodia trick off: on piano tests it added more wrong notes than it found (F1 0.80 -> 0.82).
-  const events = outputToNotesPoly(frames, onsets, cfg.onset, cfg.frame, cfg.minLen, true, 4200, 27, false, 11);
-  return noteFramesToTime(events)
-    .map(n => ({ t: n.startTimeSeconds, d: n.durationSeconds, p: n.pitchMidi, a: n.amplitude }))
-    .filter(n => n.p >= 21 && n.p <= 108)
-    .sort((x, y) => x.t - y.t || x.p - y.p);
+  return decodeQuick(frames, onsets, sensitivity, timeAt);
 }

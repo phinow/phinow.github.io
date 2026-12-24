@@ -175,7 +175,29 @@ export function extractNotes(onset, offset, mpe, velocity, nF, thr = { onset: 0.
   const hop = 1 / FPS;
   const notes = [];
   for (let j = 0; j < 88; j++) {
-    const ons = peaks(onset, nF, j, thr.onset);
+    // A key inside a dense chord can have a weak attack but strong multi-pitch
+    // evidence. Require sustained support and velocity for these extra events.
+    const ons = peaks(onset, nF, j, thr.soft ?? thr.onset).filter(({loc}) => {
+      if (onset[loc * 88 + j] >= thr.onset) return true;
+      let supported = 0;
+      for (let i = loc; i < Math.min(nF, loc + 6); i++) {
+        if (mpe[i * 88 + j] >= 0.8) supported++;
+      }
+      return supported >= 4 && velocity[loc * 88 + j] > 0 &&
+        (loc < 2 || mpe[(loc - 2) * 88 + j] < thr.mpe);
+    });
+    // At a section cut the attack can be outside the recording. Recover
+    // a held key only if the first 100 ms contain a sustained, very strong
+    // pitch and no nearby attack. Low sensitivity keeps strict onset gating.
+    if (thr.soft && (!ons.length || ons[0].loc >= 12)) {
+      for (let start = 0; start <= 6 && start + 6 <= nF; start++) {
+        let run = 0;
+        while (run < 6 && mpe[(start + run) * 88 + j] >= 0.9) run++;
+        if (run < 6) continue;
+        ons.unshift({ loc: start, t: start * hop, held: true });
+        break;
+      }
+    }
     if (!ons.length) continue;
     const offs = peaks(offset, nF, j, thr.offset);
     let oi = 0;
@@ -188,11 +210,25 @@ export function extractNotes(onset, offset, mpe, velocity, nF, thr = { onset: 0.
       while (oi < offs.length && offs[oi].loc <= loc) oi++;
       if (oi < offs.length) { locOff = offs[oi].loc; tOff = offs[oi].t; fOff = true; }
       if (locOff > locNext) { locOff = locNext; tOff = tNext; }
+      // Do not cut off a key for a single uncertain frame during its attack.
       let fMpe = false, tMpe = 0;
       for (let ii = loc + 1; ii < locNext; ii++) {
-        if (mpe[ii * 88 + j] < thr.mpe) { fMpe = true; tMpe = ii * hop; break; }
+        if (mpe[ii * 88 + j] < thr.mpe &&
+            (ii + 1 >= locNext || mpe[(ii + 1) * 88 + j] < thr.mpe)) {
+          fMpe = true; tMpe = ii * hop; break;
+        }
       }
-      const v = velocity[loc * 88 + j];
+      let v = velocity[loc * 88 + j];
+      // The velocity head can peak a frame before or after the onset head.
+      if (!v && mpe[Math.min(nF - 1, loc + 1) * 88 + j] >= thr.mpe) {
+        for (const near of [loc - 1, loc + 1]) {
+          if (near >= 0 && near < locNext && onset[near * 88 + j] >= thr.onset * 0.6) {
+            v = Math.max(v, velocity[near * 88 + j]);
+          }
+        }
+      }
+      // A key already down at the cut has no measured attack velocity.
+      if (!v && ons[k].held) v = 50;
       let end;
       if (!fOff && !fMpe) end = tNext;
       else if (fOff && !fMpe) end = tOff;
@@ -207,6 +243,6 @@ export function extractNotes(onset, offset, mpe, velocity, nF, thr = { onset: 0.
 
 export const HFT_SENSITIVITY = {
   low: { onset: 0.65, offset: 0.5, mpe: 0.5 },
-  normal: { onset: 0.5, offset: 0.5, mpe: 0.5 },
-  high: { onset: 0.35, offset: 0.5, mpe: 0.4 },
+  normal: { onset: 0.5, soft: 0.35, offset: 0.5, mpe: 0.5 },
+  high: { onset: 0.35, soft: 0.25, offset: 0.5, mpe: 0.4 },
 };
