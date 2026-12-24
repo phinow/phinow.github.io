@@ -607,8 +607,12 @@ const isMemoryConstrained = () =>
 const MOBILE_INITIAL_SECTION = 60;
 const MOBILE_MAX_SECTION = 2 * 60;
 
+let uploadingUserFile = false;
+
 async function loadMedia(file, name) {
   if (S.busy) return;
+  // Prevent the asynchronously fetched example from overwriting a real upload.
+  uploadingUserFile = true;
   showError('');
   setBusy(true);
   setProgress(0.02, 'Opening ' + name + '…');
@@ -918,6 +922,8 @@ async function loadDemo() {
     console.warn('Example recording unavailable', e);
     data = new Float32Array(Math.ceil((notes[notes.length - 1].t + 3) * sr));
   }
+  // The demo MP3 may finish downloading after the user's WAV has already loaded.
+  if (uploadingUserFile || !S.isDemo) return;
   S.mono = data;
   S.sr = sr;
   player.audio = data;
