@@ -772,7 +772,7 @@ async function transcribeQuick(section, sr, notes, ctx) {
     const piece = await resampleMono(section.subarray(Math.floor(s0 * sr), Math.floor(s1 * sr)), sr, MODEL_RATE);
     const raw = await transcribe(model, piece, $('sens').value, p => {
       reportProgress(ctx, c0 + p * (c1 - c0), 'Writing out the notes (quick)');
-    }, () => S.stopAsked);
+    }, () => S.stopAsked, isMemoryConstrained() ? 1 : 2);
     if (raw === null) break;
     const last = c1 >= dur - 0.05;
     const fresh = raw
