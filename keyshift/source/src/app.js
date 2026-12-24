@@ -444,11 +444,21 @@ function frame() {
 /* ---------- Transport ---------- */
 
 async function togglePlay() {
-  if (!player.audio) return;
-  if (player.playing) player.pause();
-  else {
-    await player.play();
-    showModeNote();
+  if (!player.audio) {
+    showError('Audio is not ready. Open a tutorial and wait for it to finish loading.');
+    return;
+  }
+  try {
+    if (player.playing) player.pause();
+    else {
+      // Always request audio from the user's direct tap for iOS Safari autoplay rules.
+      await player.play();
+      showModeNote();
+    }
+    showError('');
+  } catch (e) {
+    console.error('Playback could not start', e);
+    showError('Audio could not start: ' + (e?.message || 'unknown problem') + '. Tap Play again, or check your device audio settings.');
   }
   draw(true);
 }
