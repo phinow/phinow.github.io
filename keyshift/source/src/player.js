@@ -25,7 +25,7 @@ export class Player {
     this.pausedPos = 0;
     this.loop = null; // {a, b}
     this.mode = null; // 'stretch' | 'tape'
-    this.forceNative = false; // manual fallback for browsers with silent AudioWorklets
+    this.forceNative = true; // reliability first: native Web Audio instead of fragile pitch-stretch worklet
     this.stretch = null;
     this.tapeSource = null;
     this.voices = new Set();
@@ -38,7 +38,8 @@ export class Player {
     if (this.ctx) {
       // Chrome may report "interrupted" rather than "suspended" after a phone
       // switches apps or releases the audio device during transcription.
-      if (this.ctx.state !== 'running' && this.ctx.state !== 'closed') await this.ctx.resume();
+      // Do not await resume while loading files. Chrome may keep this promise pending
+      // until a subsequent explicit Play tap, which previously stalled uploads.
       if (this.ctx.state !== 'closed') return;
       this.ctx = null;
       this.stretch = null;
@@ -65,7 +66,7 @@ export class Player {
       (typeof navigator !== 'undefined' && navigator.deviceMemory > 0 && navigator.deviceMemory <= 4);
     if (mobile || this.forceNative) {
       this.mode = 'tape';
-      if (this.ctx.state === 'suspended') await this.ctx.resume();
+      // The output is unlocked only by Play or Sound not playing?, not by file selection.
       return;
     }
     try {
@@ -81,7 +82,7 @@ export class Player {
       this.stretch = null;
       this.mode = 'tape';
     }
-    if (this.ctx.state === 'suspended') await this.ctx.resume();
+    // Never await autoplay permission here. Playback unlocks the context from a tap.
   }
 
   // Explicit user action to recover when Chrome loses its audio output after inference.
