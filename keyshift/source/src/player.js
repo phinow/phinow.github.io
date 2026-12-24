@@ -50,6 +50,18 @@ export class Player {
     this.sampler = new PianoSampler(this.ctx, this.notesGain, this.assetBase);
     this.sampler.load().catch(e => console.warn('Piano samples could not load; using a simple tone', e));
     this.applyMix();
+    // Mobile Safari and memory-limited phones can create an AudioWorklet successfully
+    // yet output silence or have the worklet killed after transcription allocates memory.
+    // The native Web Audio buffer source is substantially more reliable on phones.
+    // It retains the key change (with tape-style speed changes).
+    const mobile = (typeof matchMedia === 'function' &&
+      matchMedia('(pointer: coarse) and (max-width: 900px)').matches) ||
+      (typeof navigator !== 'undefined' && navigator.deviceMemory > 0 && navigator.deviceMemory <= 4);
+    if (mobile) {
+      this.mode = 'tape';
+      if (this.ctx.state === 'suspended') await this.ctx.resume();
+      return;
+    }
     try {
       this.stretch = await Promise.race([
         SignalsmithStretch(this.ctx, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] }),
@@ -133,10 +145,26 @@ export class Player {
   }
 
   async play(from) {
-    if (!this.audio) return;
+    if (!this.audio) throw new Error('Open a tutorial before pressing Play.');
     await this.ensureContext();
+    if (this.ctx.state !== 'running') {
+      await this.ctx.resume();
+      if (this.ctx.state !== 'running') {
+        throw new Error('Audio is blocked by the browser. Tap Play again or check silent mode and volume.');
+      }
+    }
     const start = from ?? this.pausedPos;
-    this.startAt(start >= this.duration - 0.05 ? 0 : start);
+    try {
+      this.startAt(start >= this.duration - 0.05 ? 0 : start);
+    } catch (error) {
+      // An AudioWorklet can stop working after memory pressure. Keep the native
+      // playback fallback usable without making the user re-upload the file.
+      if (this.mode !== 'stretch') throw error;
+      console.warn('Pitch-stretch playback failed; switching to native audio', error);
+      this.mode = 'tape';
+      this.stretch = null;
+      this.startAt(start >= this.duration - 0.05 ? 0 : start);
+    }
   }
 
   startAt(pos) {
