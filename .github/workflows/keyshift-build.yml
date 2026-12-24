@@ -1,7 +1,7 @@
 name: Build KeyShift
 on:
   push:
-    branches: [master, keyshift-monochrome-ux, keyshift-mobile-wav-stability, keyshift-mobile-audio-playback-fix, keyshift-key-clarity-chrome-audio]
+    branches: [master, keyshift-monochrome-ux, keyshift-mobile-wav-stability, keyshift-mobile-audio-playback-fix, keyshift-key-clarity-chrome-audio, keyshift-restore-audio-activation]
     paths:
       - 'keyshift/source/**'
       - '.github/workflows/keyshift-build.yml'
