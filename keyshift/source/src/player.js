@@ -25,6 +25,7 @@ export class Player {
     this.pausedPos = 0;
     this.loop = null; // {a, b}
     this.mode = null; // 'stretch' | 'tape'
+    this.forceNative = false; // manual fallback for browsers with silent AudioWorklets
     this.stretch = null;
     this.tapeSource = null;
     this.voices = new Set();
@@ -62,7 +63,7 @@ export class Player {
     const mobile = (typeof matchMedia === 'function' &&
       matchMedia('(pointer: coarse) and (max-width: 900px)').matches) ||
       (typeof navigator !== 'undefined' && navigator.deviceMemory > 0 && navigator.deviceMemory <= 4);
-    if (mobile) {
+    if (mobile || this.forceNative) {
       this.mode = 'tape';
       if (this.ctx.state === 'suspended') await this.ctx.resume();
       return;
@@ -86,6 +87,7 @@ export class Player {
   // Explicit user action to recover when Chrome loses its audio output after inference.
   // Create the replacement AudioContext immediately from the click handler.
   async resetAudioOutput() {
+    this.forceNative = true;
     const previous = this.ctx;
     const pos = this.position;
     if (this.playing) this.pause();
