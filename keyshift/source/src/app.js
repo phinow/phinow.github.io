@@ -573,6 +573,11 @@ function showError(msg) {
 }
 
 const MAX_SECTION = 20 * 60;
+const isMemoryConstrained = () =>
+  (window.matchMedia('(pointer: coarse) and (max-width: 900px)').matches) ||
+  (navigator.deviceMemory > 0 && navigator.deviceMemory <= 4);
+const MOBILE_INITIAL_SECTION = 60;
+const MOBILE_MAX_SECTION = 2 * 60;
 
 async function loadMedia(file, name) {
   if (S.busy) return;
@@ -583,6 +588,10 @@ async function loadMedia(file, name) {
     await player.ensureContext();
     showModeNote();
     player.pause();
+    // Release old source buffers before allocating another large decoded recording.
+    S.mono = null;
+    player.audio = null;
+    player.tapeBuffer = null;
     const { mono, sampleRate } = await openMedia(file, player.ctx, p => setProgress(p, 'Reading the sound from ' + name + '… ' + Math.round(p * 100) + '%'));
     S.mono = mono;
     S.sr = sampleRate;
@@ -593,8 +602,11 @@ async function loadMedia(file, name) {
     const dur = mono.length / sampleRate;
     $('sourceName').textContent = name;
     $('secStart').value = '0:00';
-    $('secEnd').value = fmt(Math.min(dur, MAX_SECTION));
-    $('sourceNote').textContent = 'Length ' + fmt(dur) + '.' + (dur > MAX_SECTION ? ' Up to 20 minutes can be done at once.' : '');
+    const mobile = isMemoryConstrained();
+    $('secEnd').value = fmt(Math.min(dur, mobile ? MOBILE_INITIAL_SECTION : MAX_SECTION));
+    $('sourceNote').textContent = 'Length ' + fmt(dur) + '. ' + (mobile
+      ? 'For stability on phones, KeyShift starts with the first minute using Quick transcription. You can change Start and End to analyze other parts (up to 2 minutes at a time).'
+      : (dur > MAX_SECTION ? 'Up to 20 minutes can be done at once.' : 'Ready to transcribe.'));
     hideProgress();
     setBusy(false);
     await runTranscribe();
@@ -620,7 +632,10 @@ async function runTranscribe() {
   if (isNaN(a) || isNaN(b)) { showError('Write start and end like 1:05.'); return; }
   b = Math.min(b, total);
   if (b - a < 2) { showError('The end needs to be at least 2 seconds after the start.'); return; }
-  if (b - a > MAX_SECTION + 0.5) { showError('Pick a part of 20 minutes or less.'); return; }
+  if (b - a > (isMemoryConstrained() ? MOBILE_MAX_SECTION : MAX_SECTION) + 0.5) {
+    showError(isMemoryConstrained() ? 'On phones, choose 2 minutes or less at a time to avoid browser crashes.' : 'Pick a part of 20 minutes or less.');
+    return;
+  }
 
   S.running = true;
   S.stopAsked = false;
@@ -757,7 +772,7 @@ async function transcribeQuick(section, sr, notes, ctx) {
     const piece = await resampleMono(section.subarray(Math.floor(s0 * sr), Math.floor(s1 * sr)), sr, MODEL_RATE);
     const raw = await transcribe(model, piece, $('sens').value, p => {
       reportProgress(ctx, c0 + p * (c1 - c0), 'Writing out the notes (quick)');
-    }, () => S.stopAsked);
+    }, () => S.stopAsked, isMemoryConstrained() ? 1 : 2);
     if (raw === null) break;
     const last = c1 >= dur - 0.05;
     const fresh = raw
@@ -922,7 +937,9 @@ function init() {
     runTranscribe();
   });
   $('sens').addEventListener('change', () => store.set('sens', $('sens').value));
-  $('engine').value = store.get('engine', 'piano');
+  // The full piano transformer is memory intensive; start with Basic Pitch on phones.
+  // Desktop retains the higher-accuracy piano model as the initial choice.
+  $('engine').value = isMemoryConstrained() ? 'quick' : store.get('engine', 'piano');
   if (insideClaude()) {
     // Claude's page host cannot serve the piano model's files, so only the quick model runs here.
     const opt = $('engine').querySelector('option[value="piano"]');
@@ -931,6 +948,10 @@ function init() {
     $('engine').value = 'quick';
   }
   $('engine').addEventListener('change', () => store.set('engine', $('engine').value));
+  if (isMemoryConstrained()) {
+    const piano = $('engine').querySelector('option[value="piano"]');
+    if (piano) piano.textContent = 'Best: piano model (high memory, desktop recommended)';
+  }
 
   $('fromKey').addEventListener('change', () => { S.fromId = $('fromKey').value; S.fromManual = true; recompute(); });
   $('fromMode').addEventListener('change', () => { S.fromMode = $('fromMode').value; S.fromManual = true; recompute(); });

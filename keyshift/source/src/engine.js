@@ -36,7 +36,9 @@ export function loadModel(modelJSON, weightsB64) {
   if (!modelPromise) {
     modelPromise = (async () => {
       // Free graphics memory once the texture cache passes 256 MB instead of keeping it all.
-      tf.env().set('WEBGL_DELETE_TEXTURE_THRESHOLD', 256 * 1024 * 1024);
+      const mobile = (typeof matchMedia === 'function' && matchMedia('(pointer: coarse) and (max-width: 900px)').matches)
+        || (typeof navigator !== 'undefined' && navigator.deviceMemory > 0 && navigator.deviceMemory <= 4);
+      tf.env().set('WEBGL_DELETE_TEXTURE_THRESHOLD', (mobile ? 32 : 256) * 1024 * 1024);
       try { await tf.setBackend('webgl'); } catch (e) { /* falls back below */ }
       if (tf.getBackend() !== 'webgl') await tf.setBackend('cpu');
       await tf.ready();
