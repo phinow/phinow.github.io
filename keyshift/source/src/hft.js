@@ -186,6 +186,18 @@ export function extractNotes(onset, offset, mpe, velocity, nF, thr = { onset: 0.
       return supported >= 4 && velocity[loc * 88 + j] > 0 &&
         (loc < 2 || mpe[(loc - 2) * 88 + j] < thr.mpe);
     });
+    // At a section cut the attack can be outside the recording. Recover
+    // a held key only if the first 100 ms contain a sustained, very strong
+    // pitch and no nearby attack. Low sensitivity keeps strict onset gating.
+    if (thr.soft && (!ons.length || ons[0].loc >= 12)) {
+      for (let start = 0; start <= 6 && start + 6 <= nF; start++) {
+        let run = 0;
+        while (run < 6 && mpe[(start + run) * 88 + j] >= 0.9) run++;
+        if (run < 6) continue;
+        ons.unshift({ loc: start, t: start * hop, held: true });
+        break;
+      }
+    }
     if (!ons.length) continue;
     const offs = peaks(offset, nF, j, thr.offset);
     let oi = 0;
@@ -215,6 +227,8 @@ export function extractNotes(onset, offset, mpe, velocity, nF, thr = { onset: 0.
           }
         }
       }
+      // A key already down at the cut has no measured attack velocity.
+      if (!v && ons[k].held) v = 50;
       let end;
       if (!fOff && !fMpe) end = tNext;
       else if (fOff && !fMpe) end = tOff;

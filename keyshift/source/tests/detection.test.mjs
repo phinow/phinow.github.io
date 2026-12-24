@@ -61,4 +61,12 @@ const piano = extractNotes(on, off, mpe, vel, n, HFT_SENSITIVITY.normal);
 assert.deepEqual(piano.map(v => v.p), [60, 63]);
 assert.ok(piano[0].d > .2);
 assert.equal(piano[1].a, 75 / 127);
+// The recording opens mid-note with no velocity or reliable attack.
+const heldMpe = new Float32Array(n * 88), empty = new Float32Array(n * 88);
+for (let i = 4; i < 19; i++) heldMpe[at(i, 63)] = .98;
+for (let i = 4; i < 7; i++) heldMpe[at(i, 72)] = .98;
+const clipped = extractNotes(empty, empty, heldMpe, empty, n, HFT_SENSITIVITY.normal);
+assert.deepEqual(clipped.map(note => note.p), [63]);
+assert.equal(clipped[0].t, .064);
+assert.equal(extractNotes(empty, empty, heldMpe, empty, n, HFT_SENSITIVITY.low).length, 0);
 console.log('Short, simultaneous, sustained, repeated and quiet key tests passed');
