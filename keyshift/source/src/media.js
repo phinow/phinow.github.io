@@ -192,6 +192,121 @@ export async function resampleMono(input, fromRate, toRate) {
   return out;
 }
 
+
+// WAV is uncompressed, so decodeAudioData(file.arrayBuffer()) can keep the compressed file,
+// decoded stereo channels and a second mono copy alive simultaneously. On mobile this often
+// causes the OS to terminate the tab before JavaScript can catch an out-of-memory error.
+// Read the WAV in small blocks instead, downmixing and resampling straight into the result.
+const IS_SMALL_DEVICE = () =>
+  (typeof matchMedia === 'function' && matchMedia('(pointer: coarse) and (max-width: 900px)').matches)
+  || (typeof navigator !== 'undefined' && navigator.deviceMemory > 0 && navigator.deviceMemory <= 4);
+const MOBILE_MAX_SECONDS = 8 * 60;
+const WAV_BLOCK_FRAMES = 32768;
+
+async function readWavMetadata(file) {
+  if (file.size < 44) return null;
+  const first = new DataView(await readSlice(file, 0, 12));
+  const fourCC = (v, at) => String.fromCharCode(v.getUint8(at), v.getUint8(at + 1), v.getUint8(at + 2), v.getUint8(at + 3));
+  if (fourCC(first, 0) !== 'RIFF' || fourCC(first, 8) !== 'WAVE') return null;
+  let at = 12, format = null, data = null;
+  // A WAV can contain a large metadata chunk before the actual audio. Skip by file offset.
+  while (at + 8 <= file.size) {
+    const hdr = new DataView(await readSlice(file, at, at + 8));
+    const id = fourCC(hdr, 0), bytes = hdr.getUint32(4, true);
+    const start = at + 8;
+    if (bytes > file.size - start) throw new Error('This WAV appears to be incomplete or damaged.');
+    if (id === 'fmt ') {
+      if (bytes < 16) throw new Error('Invalid WAV audio format.');
+      const fmt = new DataView(await readSlice(file, start, start + Math.min(bytes, 40)));
+      let kind = fmt.getUint16(0, true);
+      const channels = fmt.getUint16(2, true);
+      const rate = fmt.getUint32(4, true);
+      const align = fmt.getUint16(12, true);
+      const bits = fmt.getUint16(14, true);
+      if (kind === 0xfffe && bytes >= 40) kind = fmt.getUint16(24, true); // WAVE_FORMAT_EXTENSIBLE subformat
+      format = { kind, channels, rate, align, bits };
+    } else if (id === 'data') {
+      data = { start, bytes };
+    }
+    if (format && data) break;
+    at = start + bytes + (bytes % 2);
+  }
+  if (!format || !data) throw new Error('This WAV file has no readable audio track.');
+  if (![1, 3].includes(format.kind) || ![8, 16, 24, 32, 64].includes(format.bits) ||
+      format.channels < 1 || format.channels > 8 || format.rate < 8000 || format.rate > 192000 ||
+      format.align < format.channels * format.bits / 8) {
+    throw new Error('This WAV encoding is not supported. Try PCM 16-bit WAV, M4A or MP3.');
+  }
+  if (format.kind === 3 && ![32, 64].includes(format.bits)) {
+    throw new Error('This floating-point WAV format is not supported.');
+  }
+  return { ...format, ...data };
+}
+
+function wavSample(view, at, kind, bits) {
+  if (kind === 3) return bits === 32 ? view.getFloat32(at, true) : view.getFloat64(at, true);
+  if (bits === 8) return (view.getUint8(at) - 128) / 128;
+  if (bits === 16) return view.getInt16(at, true) / 32768;
+  if (bits === 24) {
+    let v = view.getUint8(at) | (view.getUint8(at + 1) << 8) | (view.getUint8(at + 2) << 16);
+    if (v & 0x800000) v -= 0x1000000;
+    return v / 8388608;
+  }
+  if (bits === 32) return view.getInt32(at, true) / 2147483648;
+  return 0;
+}
+
+async function decodeWavInBlocks(file, ctxRate, onProgress) {
+  const fmt = await readWavMetadata(file);
+  if (!fmt) return null;
+  const frames = Math.floor(fmt.bytes / fmt.align);
+  const seconds = frames / fmt.rate;
+  if (!frames) throw new Error('This WAV contains no audio.');
+  if (seconds > MAX_SECONDS) throw new Error('This file is longer than 40 minutes. Trim it first.');
+  const mobile = IS_SMALL_DEVICE();
+  if (mobile && seconds > MOBILE_MAX_SECONDS) {
+    throw new Error('This WAV is ' + Math.ceil(seconds / 60) +
+      ' minutes long. On phones, open a WAV of 8 minutes or less to prevent the browser running out of memory. You can trim or compress longer recordings to M4A first.');
+  }
+  // 24 kHz preserves the model's useful frequency range while cutting mobile memory roughly
+  // in half relative to a typical 44.1/48 kHz recording. The Player accepts this sample rate.
+  const targetRate = mobile ? Math.min(ctxRate, 24000) : ctxRate;
+  const length = Math.floor(frames * targetRate / fmt.rate);
+  const mono = new Float32Array(length);
+  const bytesPerSample = fmt.bits / 8;
+  let outAt = 0;
+  for (let start = 0; start < frames; start += WAV_BLOCK_FRAMES) {
+    const count = Math.min(WAV_BLOCK_FRAMES, frames - start);
+    const extra = start + count < frames ? 1 : 0;
+    const bytes = await readSlice(file, fmt.start + start * fmt.align,
+      fmt.start + (start + count + extra) * fmt.align);
+    const view = new DataView(bytes);
+    const local = new Float32Array(count + extra);
+    for (let i = 0; i < local.length; i++) {
+      let sum = 0;
+      for (let c = 0; c < fmt.channels; c++) {
+        sum += wavSample(view, i * fmt.align + c * bytesPerSample, fmt.kind, fmt.bits);
+      }
+      local[i] = sum / fmt.channels;
+    }
+    while (outAt < length) {
+      const source = outAt * fmt.rate / targetRate;
+      const i = Math.floor(source);
+      if (i >= start + count) break;
+      const offset = i - start;
+      const frac = source - i;
+      const a = local[offset];
+      const b = local[Math.min(offset + 1, local.length - 1)];
+      mono[outAt++] = a + (b - a) * frac;
+    }
+    if (onProgress) onProgress(0.05 + 0.9 * (start + count) / frames);
+    // Give mobile browsers a chance to paint progress and process user interaction.
+    if ((start / WAV_BLOCK_FRAMES) % 8 === 7) await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  if (onProgress) onProgress(1);
+  return { mono, sampleRate: targetRate };
+}
+
 async function decodeWhole(file, ctx, onProgress) {
   if (file.size > 400 * 1024 * 1024) {
     return { error: 'This file is too big to open here. Save it as audio (M4A or MP3) or as an MP4, or trim it, then try again.' };
@@ -212,7 +327,8 @@ async function decodeWhole(file, ctx, onProgress) {
 
 // Open a File (or Blob with a name) and return mono audio at the context's rate.
 export async function openMedia(file, ctx, onProgress) {
-  let result = null;
+  let result = await decodeWavInBlocks(file, ctx.sampleRate, onProgress);
+  if (result) return result;
   try {
     result = await decodeIsoAudio(file, ctx.sampleRate, onProgress);
   } catch (e) {
