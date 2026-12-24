@@ -25,6 +25,7 @@ export class Player {
     this.pausedPos = 0;
     this.loop = null; // {a, b}
     this.mode = null; // 'stretch' | 'tape'
+    this.forceNative = false; // manual fallback for browsers with silent AudioWorklets
     this.stretch = null;
     this.tapeSource = null;
     this.voices = new Set();
@@ -35,8 +36,13 @@ export class Player {
 
   async ensureContext() {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') await this.ctx.resume();
-      return;
+      // Chrome may report "interrupted" rather than "suspended" after a phone
+      // switches apps or releases the audio device during transcription.
+      if (this.ctx.state !== 'running' && this.ctx.state !== 'closed') await this.ctx.resume();
+      if (this.ctx.state !== 'closed') return;
+      this.ctx = null;
+      this.stretch = null;
+      this.mode = null;
     }
     const AC = window.AudioContext || window.webkitAudioContext;
     this.ctx = new AC({ latencyHint: 'interactive' });
@@ -57,7 +63,7 @@ export class Player {
     const mobile = (typeof matchMedia === 'function' &&
       matchMedia('(pointer: coarse) and (max-width: 900px)').matches) ||
       (typeof navigator !== 'undefined' && navigator.deviceMemory > 0 && navigator.deviceMemory <= 4);
-    if (mobile) {
+    if (mobile || this.forceNative) {
       this.mode = 'tape';
       if (this.ctx.state === 'suspended') await this.ctx.resume();
       return;
@@ -76,6 +82,28 @@ export class Player {
       this.mode = 'tape';
     }
     if (this.ctx.state === 'suspended') await this.ctx.resume();
+  }
+
+  // Explicit user action to recover when Chrome loses its audio output after inference.
+  // Create the replacement AudioContext immediately from the click handler.
+  async resetAudioOutput() {
+    this.forceNative = true;
+    const previous = this.ctx;
+    const pos = this.position;
+    if (this.playing) this.pause();
+    if (previous) {
+      try { this.stopSources(); } catch (e) { /* old worklet may be gone */ }
+      previous.close().catch(() => {});
+    }
+    this.ctx = null;
+    this.stretch = null;
+    this.mode = null;
+    this.tapeBuffer = null;
+    this.sampler = null;
+    this.pausedPos = pos;
+    await this.ensureContext();
+    if (this.ctx.state !== 'running') await this.ctx.resume();
+    if (this.ctx.state !== 'running') throw new Error('Chrome has not enabled audio output');
   }
 
   // The worklet gets its own copy of the audio (moved, not duplicated, by transferring it).

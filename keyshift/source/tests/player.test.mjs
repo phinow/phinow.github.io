@@ -31,6 +31,7 @@ class FakeContext {
     };
   }
   async resume() { this.state = 'running'; }
+  async close() { this.state = 'closed'; }
 }
 globalThis.AudioBuffer = FakeBuffer;
 globalThis.window = {
@@ -49,4 +50,16 @@ assert.equal(starts, 1, 'native AudioBufferSourceNode should start');
 assert.equal(player.getTapeBuffer().sampleRate, 24000);
 player.pause();
 assert.equal(player.playing, false);
-console.log('Mobile native audio playback test passed');
+// Chrome may interrupt output when the tab loses focus during transcription.
+player.ctx.state = 'interrupted';
+await player.ensureContext();
+assert.equal(player.ctx.state, 'running', 'interrupted output is resumed');
+// A visible user action should rebuild the audio context without requiring re-upload.
+const before = player.ctx;
+await player.resetAudioOutput();
+assert.notEqual(player.ctx, before, 'sound recovery creates a fresh output context');
+assert.equal(player.audio.length, 24000, 'uploaded audio remains available');
+await player.play();
+assert.equal(starts, 2, 'audio plays again after recovery');
+player.pause();
+console.log('Mobile native audio playback and sound recovery tests passed');

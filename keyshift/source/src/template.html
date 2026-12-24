@@ -313,6 +313,34 @@ footer{max-width:1320px;padding:0 clamp(18px,3vw,44px) 28px;font-size:12px;line-
 @media(max-width:360px){.keyrow{grid-template-columns:1fr}.keyrow .arrow{display:none}.chart{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{transition:none!important;animation:none!important}}
 
+
+/* Piano legibility: color only where it conveys musical meaning. */
+:root {
+  --rh:#e16a23; --lh:#177fac;
+  --piano-white:#ffffff; --piano-black:#111827; --piano-outline:#475569;
+  --piano-background:#e8eef3;
+}
+@media(prefers-color-scheme:dark) {
+  :root:not([data-theme="light"]) {
+    --rh:#ffad4f; --lh:#55c2eb;
+    --piano-white:#fff; --piano-black:#101827; --piano-outline:#566476;
+    --piano-background:#25303c;
+  }
+}
+:root[data-theme="dark"] {
+  --rh:#ffad4f; --lh:#55c2eb;
+  --piano-white:#fff; --piano-black:#101827; --piano-outline:#566476;
+  --piano-background:#25303c;
+}
+.stage { background:var(--piano-background); border:2px solid var(--piano-outline); }
+.legend .rh {background:var(--rh)}
+.legend .lh {background:var(--lh)}
+.legend i {width:12px;height:12px;border-radius:3px}
+#kbd { border-top:2px solid var(--piano-black); }
+#modeNote:not([hidden]) {padding:10px 12px;background:var(--stage);border-radius:8px}
+.audio-recovery {font-size:12px; min-height:38px; border-color:var(--line); color:var(--muted)}
+.audio-recovery:hover {border-color:var(--ink);color:var(--ink)}
+
 </style>
 </head>
 <body>
@@ -408,6 +436,7 @@ footer{max-width:1320px;padding:0 clamp(18px,3vw,44px) 28px;font-size:12px;line-
       <button id="nextBtn" class="icon" type="button" aria-label="Next chord"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
       <button id="loopBtn" class="icon toggle" type="button" aria-label="Loop this chord" aria-pressed="false" title="Loop this chord"><svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z"/></svg></button>
       <span id="time" class="time">0:00 / 0:00</span>
+      <button id="audioRetryBtn" class="btn audio-recovery" type="button" title="Restart sound output if your browser is silent">Sound not playing?</button>
     </div>
     <div class="controls">
       <label class="speed" for="speed">Speed <input type="range" id="speed" min="50" max="100" step="5" value="100"><output id="speedOut" for="speed">100%</output></label>

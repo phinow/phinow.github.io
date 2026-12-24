@@ -190,7 +190,8 @@ function readColors() {
   const g = n => cs.getPropertyValue(n).trim();
   colors = {
     paper: g('--stage'), line: g('--line'), ink: g('--ink'), muted: g('--muted'),
-    rh: g('--accent'), lh: g('--lh'), white: '#fbfbfa', black: '#151515', keyLine: '#8a8a86',
+    rh: g('--rh'), lh: g('--lh'), white: g('--piano-white'), black: g('--piano-black'), keyLine: g('--piano-outline'),
+    rhText: '#111827', lhText: matchMedia('(prefers-color-scheme: dark)').matches ? '#111827' : '#ffffff',
   };
 }
 
@@ -217,7 +218,7 @@ function layoutKeyboard() {
   const avail = stage.clientWidth;
   let whites = 0;
   for (let m = lo; m <= hi; m++) if (!BLACK.has(m % 12)) whites++;
-  KB.whiteW = Math.max(9, avail / whites);
+  KB.whiteW = Math.max(18, avail / whites);
   KB.width = Math.round(KB.whiteW * whites);
   KB.keys.clear();
   let wi = 0;
@@ -246,9 +247,9 @@ function layoutKeyboard() {
 }
 
 function sizeCanvases() {
-  const dpr = window.devicePixelRatio || 1;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const rollH = Math.round(Math.min(340, Math.max(220, window.innerHeight * 0.36)));
-  const kbH = Math.round(Math.min(120, Math.max(78, KB.whiteW * 4.6)));
+  const kbH = Math.round(Math.min(138, Math.max(102, KB.whiteW * 5.2)));
   for (const [id, h] of [['roll', rollH], ['kbd', kbH]]) {
     const c = $(id);
     c.style.width = KB.width + 'px';
@@ -328,7 +329,7 @@ function drawRoll(pos) {
     const active = n.t <= pos && pos < n.t + n.d;
     const pad = k.black ? 1 : 2;
     ctx.fillStyle = p < SPLIT ? colors.lh : colors.rh;
-    ctx.globalAlpha = active ? 1 : 0.82;
+    ctx.globalAlpha = active ? 1 : 0.94;
     roundRect(ctx, k.x + pad, yTop, k.w - pad * 2, Math.max(3, yBot - yTop), 3);
     ctx.fill();
     ctx.globalAlpha = 1;
@@ -343,7 +344,7 @@ function drawRoll(pos) {
         roundRect(ctx, bx, by, bw, 13, 3);
         ctx.fill();
       }
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = p < SPLIT ? colors.lhText : colors.rhText;
       ctx.fillText(label, k.x + (k.w - tw) / 2, by + 10);
     }
   }
@@ -388,13 +389,22 @@ function drawKeyboard(pos) {
   for (const [m, k] of KB.keys) {
     if (k.black) continue;
     const a = active.get(m);
-    ctx.fillStyle = a ? colors[a] : colors.white;
+    // Preserve the physical white-key identity even when a note is playing.
+    ctx.fillStyle = colors.white;
     ctx.fillRect(k.x, 0, k.w, H);
-    ctx.fillStyle = colors.keyLine;
-    ctx.fillRect(Math.round(k.x), 0, 1, H);
-    const label = a ? nm(m % 12) : (m % 12 === 0 ? 'C' + (Math.floor(m / 12) - 1) : '');
+    ctx.strokeStyle = colors.keyLine;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(k.x + 0.5, 0.5, k.w - 1, H - 1);
+    if (a) {
+      ctx.fillStyle = colors[a];
+      ctx.fillRect(k.x + 2, H - 12, Math.max(1, k.w - 4), 10);
+      ctx.strokeStyle = colors[a];
+      ctx.lineWidth = 3;
+      ctx.strokeRect(k.x + 2, 2, Math.max(1, k.w - 4), H - 4);
+    }
+    const label = (m % 12 === 0 ? 'C' + (Math.floor(m / 12) - 1) : (k.w >= 23 ? nm(m % 12) : ''));
     if (label && k.w >= 11) {
-      ctx.fillStyle = a ? '#ffffff' : (m === 60 ? '#151515' : '#8a8a86');
+      ctx.fillStyle = '#17202c';
       const tw = ctx.measureText(label).width;
       if (tw < k.w) ctx.fillText(label, k.x + (k.w - tw) / 2, H - 6);
     }
@@ -402,9 +412,17 @@ function drawKeyboard(pos) {
   for (const [m, k] of KB.keys) {
     if (!k.black) continue;
     const a = active.get(m);
-    ctx.fillStyle = a ? colors[a] : colors.black;
-    roundRect(ctx, k.x, -3, k.w, blackH + 3, 2);
+    ctx.fillStyle = colors.black;
+    roundRect(ctx, k.x, -3, k.w, blackH + 3, 3);
     ctx.fill();
+    if (a) {
+      ctx.strokeStyle = colors[a];
+      ctx.lineWidth = 3;
+      roundRect(ctx, k.x + 1.5, 1, k.w - 3, blackH - 3, 2);
+      ctx.stroke();
+      ctx.fillStyle = colors[a];
+      ctx.fillRect(k.x + 3, blackH - 8, Math.max(1, k.w - 6), 6);
+    }
     if (a && k.w >= 9) {
       ctx.fillStyle = '#ffffff';
       const label = nm(m % 12);
@@ -774,9 +792,10 @@ async function transcribeQuick(section, sr, notes, ctx) {
   const model = await loadModel(MODEL_JSON, MODEL_B64);
   const dur = ctx.dur;
   ctx.t0 = performance.now();
-  for (let c0 = 0; c0 < dur - 0.05; c0 += CHUNK) {
+  const chunk = isMemoryConstrained() ? 12 : CHUNK; // smaller batches give quicker feedback and lower peak memory
+  for (let c0 = 0; c0 < dur - 0.05; c0 += chunk) {
     if (S.stopAsked) break;
-    const c1 = Math.min(dur, c0 + CHUNK);
+    const c1 = Math.min(dur, c0 + chunk);
     const s0 = Math.max(0, c0 - CONTEXT);
     const s1 = Math.min(dur, c1 + CONTEXT);
     const piece = await resampleMono(section.subarray(Math.floor(s0 * sr), Math.floor(s1 * sr)), sr, MODEL_RATE);
@@ -972,6 +991,17 @@ function init() {
   for (const b of $('hearSeg').querySelectorAll('button')) b.addEventListener('click', () => setHear(b.dataset.v));
 
   $('playBtn').addEventListener('click', togglePlay);
+  $('audioRetryBtn').addEventListener('click', async () => {
+    try {
+      showError('');
+      await player.resetAudioOutput();
+      showModeNote();
+      if (player.audio) await player.play();
+      draw(true);
+    } catch (e) {
+      showError('Sound restart failed: ' + (e?.message || 'unknown error') + '. Check Chrome site sound permissions and device volume.');
+    }
+  });
   $('prevBtn').addEventListener('click', prevChord);
   $('nextBtn').addEventListener('click', nextChord);
   $('loopBtn').addEventListener('click', toggleLoop);
