@@ -161,7 +161,9 @@ export function detectChords(notes, duration, opts = {}) {
       energy += wgt;
       if (n.p < 60 && wgt > 0.02 && (lowest === null || n.p < lowest)) lowest = n.p;
     }
+    // Compress octave doublings so they do not drown out sustained chord extensions.
     if (lowest !== null) chroma[lowest % 12] += energy * 0.25;
+    for (let i = 0; i < 12; i++) chroma[i] = Math.sqrt(chroma[i]);
     const norm = Math.hypot(...chroma);
     windows.push({ chroma: norm ? chroma.map(x => x / norm) : chroma, energy, bass: lowest === null ? null : lowest % 12 });
   }
@@ -171,11 +173,11 @@ export function detectChords(notes, duration, opts = {}) {
   const peak = Math.max(1e-9, ...windows.map(w => w.energy));
   const scores = windows.map(w => {
     const row = new Float32Array(K + 1);
-    const quiet = w.energy < peak * 0.04;
+    const quiet = w.energy < peak * 0.04 || w.chroma.filter(v => v > 0).length < 2;
     for (let k = 0; k < K; k++) {
       const c = CANDIDATES[k];
       let s = cosine(w.chroma, c.v) + c.prior;
-      if (w.bass !== null && w.bass === c.root) s += 0.05;
+      if (w.bass !== null && w.bass === c.root) s += 0.08;
       row[k] = quiet ? s - 0.5 : s;
     }
     row[K] = quiet ? 0.9 : 0.2;

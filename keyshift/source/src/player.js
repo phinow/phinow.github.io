@@ -1,10 +1,5 @@
-// Playback: the tutorial audio pitch-shifted (Signalsmith Stretch), plus an optional synth of the
-// transcribed notes. Falls back to tape-style playback (pitch and speed move together) when the
-// AudioWorklet/WASM path is unavailable.
-// SignalsmithStretch is loaded as a separate classic script (see build.mjs) so its worklet source
-// survives minification untouched.
-const SignalsmithStretch = (...args) => window.SignalsmithStretch(...args);
-import { resampleMono } from './media.js';
+// Use native Web Audio for both normal and slowed playback.
+import { TempoStream } from './tempo.js';
 import { PianoSampler } from './sampler.js';
 
 export class Player {
@@ -24,10 +19,9 @@ export class Player {
     this.anchorPos = 0;
     this.pausedPos = 0;
     this.loop = null; // {a, b}
-    this.mode = null; // 'stretch' | 'tape'
-    this.forceNative = true; // reliability first: native Web Audio instead of fragile pitch-stretch worklet
-    this.stretch = null;
-    this.tapeSource = null;
+    this.mode = 'tape';
+    this.sources = new Set();
+    this.stream = null;
     this.voices = new Set();
     this.nextNote = 0;
     this.timer = null;
@@ -41,9 +35,8 @@ export class Player {
       // Do not await resume while loading files. Chrome may keep this promise pending
       // until a subsequent explicit Play tap, which previously stalled uploads.
       if (this.ctx.state !== 'closed') return;
+      this.pause();
       this.ctx = null;
-      this.stretch = null;
-      this.mode = null;
     }
     const AC = window.AudioContext || window.webkitAudioContext;
     this.ctx = new AC({ latencyHint: 'interactive' });
@@ -57,67 +50,25 @@ export class Player {
     this.sampler = new PianoSampler(this.ctx, this.notesGain, this.assetBase);
     this.sampler.load().catch(e => console.warn('Piano samples could not load; using a simple tone', e));
     this.applyMix();
-    // Mobile Safari and memory-limited phones can create an AudioWorklet successfully
-    // yet output silence or have the worklet killed after transcription allocates memory.
-    // The native Web Audio buffer source is substantially more reliable on phones.
-    // It retains the key change (with tape-style speed changes).
-    const mobile = (typeof matchMedia === 'function' &&
-      matchMedia('(pointer: coarse) and (max-width: 900px)').matches) ||
-      (typeof navigator !== 'undefined' && navigator.deviceMemory > 0 && navigator.deviceMemory <= 4);
-    if (mobile || this.forceNative) {
-      this.mode = 'tape';
-      // The output is unlocked only by Play or Sound not playing?, not by file selection.
-      return;
-    }
-    try {
-      this.stretch = await Promise.race([
-        SignalsmithStretch(this.ctx, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] }),
-        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 6000)),
-      ]);
-      this.stretch.connect(this.audioGain);
-      this.mode = 'stretch';
-      if (this.audio) await this.loadIntoStretch();
-    } catch (e) {
-      console.warn('Stretch unavailable, using tape playback', e);
-      this.stretch = null;
-      this.mode = 'tape';
-    }
-    // Never await autoplay permission here. Playback unlocks the context from a tap.
   }
 
   // Explicit user action to recover when Chrome loses its audio output after inference.
   // Create the replacement AudioContext immediately from the click handler.
   async resetAudioOutput() {
-    this.forceNative = true;
     const previous = this.ctx;
     const pos = this.position;
     if (this.playing) this.pause();
     if (previous) {
-      try { this.stopSources(); } catch (e) { /* old worklet may be gone */ }
+      try { this.stopSources(); } catch (e) { /* context may already be closed */ }
       previous.close().catch(() => {});
     }
     this.ctx = null;
-    this.stretch = null;
-    this.mode = null;
     this.tapeBuffer = null;
     this.sampler = null;
     this.pausedPos = pos;
     await this.ensureContext();
     if (this.ctx.state !== 'running') await this.ctx.resume();
     if (this.ctx.state !== 'running') throw new Error('Chrome has not enabled audio output');
-  }
-
-  // The worklet gets its own copy of the audio (moved, not duplicated, by transferring it).
-  async loadIntoStretch() {
-    if (!this.stretch || !this.audio) return;
-    if (this.sampleRate !== this.ctx.sampleRate) {
-      this.audio = await resampleMono(this.audio, this.sampleRate, this.ctx.sampleRate);
-      this.sampleRate = this.ctx.sampleRate;
-      this.tapeBuffer = null;
-    }
-    await this.stretch.dropBuffers();
-    const copy = this.audio.slice();
-    await this.stretch.addBuffers([copy], [copy.buffer]);
   }
 
   // audio: mono Float32Array at sampleRate (the AudioContext's rate).
@@ -129,7 +80,6 @@ export class Player {
     this.notes = notes || [];
     this.pausedPos = 0;
     this.loop = null;
-    if (this.stretch) await this.loadIntoStretch();
   }
 
   getTapeBuffer() {
@@ -151,7 +101,7 @@ export class Player {
 
   // How fast the input moves per second of real time.
   get rate() {
-    return this.mode === 'tape' ? Math.pow(2, this.semis / 12) : this.speed;
+    return this.speed;
   }
 
   get position() {
@@ -168,9 +118,11 @@ export class Player {
   }
 
   setMix(audio, notes) {
+    const changed = notes !== this.hearNotes;
     this.hearAudio = audio;
     this.hearNotes = notes;
     this.applyMix();
+    if (changed && this.playing) this.resetSynth();
   }
 
   async play(from) {
@@ -186,13 +138,38 @@ export class Player {
     try {
       this.startAt(start >= this.duration - 0.05 ? 0 : start);
     } catch (error) {
-      // An AudioWorklet can stop working after memory pressure. Keep the native
-      // playback fallback usable without making the user re-upload the file.
-      if (this.mode !== 'stretch') throw error;
-      console.warn('Pitch-stretch playback failed; switching to native audio', error);
-      this.mode = 'tape';
-      this.stretch = null;
-      this.startAt(start >= this.duration - 0.05 ? 0 : start);
+      this.pause();
+      throw error;
+    }
+  }
+
+  queueSource(buffer, when, pos, pitch) {
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    src.playbackRate.value = pitch;
+    src.connect(this.audioGain);
+    this.sources.add(src);
+    src.onended = () => { this.sources.delete(src); src.disconnect(); };
+    src.start(when, pos);
+  }
+
+  fillQueue() {
+    if (!this.stream) return;
+    const sr = this.sampleRate;
+    const pitch = Math.pow(2, this.semis / 12);
+    const clock = sr * pitch;
+    // Re-align after browser throttling rather than replaying a backlog.
+    if (this.anchorCtx + this.stream.offset / clock < this.ctx.currentTime - 0.02) {
+      this.stream.offset = Math.min(this.stream.total, Math.round((this.ctx.currentTime - this.anchorCtx + 0.015) * clock));
+      this.stream.prev = null;
+    }
+    while (this.stream.offset < this.stream.total) {
+      const when = this.anchorCtx + this.stream.offset / clock;
+      if (when > this.ctx.currentTime + 0.6) break;
+      const part = this.stream.read(Math.ceil(8 * pitch));
+      const buffer = new AudioBuffer({ length: part.length, numberOfChannels: 1, sampleRate: sr });
+      buffer.copyToChannel(part, 0);
+      this.queueSource(buffer, when, 0, pitch);
     }
   }
 
@@ -202,20 +179,12 @@ export class Player {
     this.anchorCtx = now;
     this.anchorPos = pos;
     this.playing = true;
-    if (this.mode === 'stretch') {
-      this.stretch.schedule({
-        active: true, output: now, input: pos, rate: this.speed, semitones: this.semis,
-        // Formant correction is meant for voices; on piano it smears the sound (measured: about
-        // three times more noise between the harmonics), so it stays off.
-        formantCompensation: false,
-      });
+    const pitch = Math.pow(2, this.semis / 12);
+    if (pitch === this.speed) {
+      this.queueSource(this.getTapeBuffer(), now, pos, pitch);
     } else {
-      const src = this.ctx.createBufferSource();
-      src.buffer = this.getTapeBuffer();
-      src.playbackRate.value = this.rate;
-      src.connect(this.audioGain);
-      src.start(now, pos);
-      this.tapeSource = src;
+      this.stream = new TempoStream(this.audio, this.sampleRate, pos, this.speed, pitch);
+      this.fillQueue();
     }
     this.resetSynth();
     clearInterval(this.timer);
@@ -236,12 +205,12 @@ export class Player {
   }
 
   stopSources() {
-    if (this.stretch && this.ctx) this.stretch.schedule({ active: false, output: this.ctx.currentTime });
-    if (this.tapeSource) {
-      try { this.tapeSource.stop(); } catch (e) { /* already stopped */ }
-      this.tapeSource.disconnect();
-      this.tapeSource = null;
+    this.stream = null;
+    for (const src of this.sources) {
+      try { src.stop(); } catch (e) { /* already stopped */ }
+      src.disconnect();
     }
+    this.sources.clear();
     this.killVoices();
   }
 
@@ -252,25 +221,17 @@ export class Player {
   }
 
   setSemitones(n) {
+    if (n === this.semis) return;
+    const pos = this.position;
     this.semis = n;
-    if (this.playing) {
-      if (this.mode === 'stretch') {
-        this.stretch.schedule({ output: this.ctx.currentTime, semitones: n });
-        this.resetSynth();
-      } else {
-        this.startAt(this.position);
-      }
-    }
+    if (this.playing) this.startAt(pos);
   }
 
   setSpeed(s) {
-    if (this.playing) {
-      const pos = this.position;
-      this.speed = s;
-      this.startAt(pos);
-    } else {
-      this.speed = s;
-    }
+    if (!Number.isFinite(s) || s === this.speed) return;
+    const pos = this.position;
+    this.speed = Math.max(0.25, Math.min(1, s));
+    if (this.playing) this.startAt(pos);
   }
 
   setLoop(loop) {
@@ -289,6 +250,7 @@ export class Player {
       if (this.onEnded) this.onEnded();
       return;
     }
+    this.fillQueue();
     this.scheduleNotes(pos);
   }
 
@@ -296,8 +258,15 @@ export class Player {
     this.killVoices();
     const pos = this.position;
     let i = 0;
-    while (i < this.notes.length && this.notes[i].t < pos - 0.001) i++;
+    const when = Math.max(this.anchorCtx, this.ctx.currentTime);
+    // A seek or tempo change can land inside a held note.
+    while (i < this.notes.length && this.notes[i].t < pos) {
+      const n = this.notes[i++];
+      const remaining = n.t + n.d - pos;
+      if (this.hearNotes && remaining > 0) this.voice(n.p + this.semis, when, remaining / this.rate, n.a);
+    }
     this.nextNote = i;
+    this.scheduleNotes(pos);
   }
 
   killVoices() {
@@ -331,9 +300,11 @@ export class Player {
     }
   }
 
-  voice(midi, when, dur, amp) {
+  voice(midi, when, dur, amp, preview = false) {
+    const destination = preview ? this.master : this.notesGain;
     if (this.sampler && this.sampler.ready) {
-      const v = this.sampler.play(midi, when, dur, amp);
+      const v = this.sampler.play(midi, when, dur, amp, destination);
+      if (preview) return v;
       if (v) { this.voices.add(v); v.onEnd = () => this.voices.delete(v); }
       return;
     }
@@ -353,7 +324,7 @@ export class Player {
     lp.frequency.value = 1800 + amp * 3000;
     o1.connect(g);
     o2.connect(g2).connect(g);
-    g.connect(lp).connect(this.notesGain);
+    g.connect(lp).connect(destination);
     const peak = 0.12 + amp * 0.25;
     const end = when + Math.max(0.12, dur);
     g.gain.setValueAtTime(0, when);
@@ -365,7 +336,8 @@ export class Player {
     o1.stop(end + 0.5);
     o2.stop(end + 0.5);
     const v = { o1, o2, g };
-    this.voices.add(v);
+    if (!preview) this.voices.add(v);
     o1.onended = () => { this.voices.delete(v); g.disconnect(); };
+    return v;
   }
 }

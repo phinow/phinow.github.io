@@ -1,7 +1,7 @@
 name: Build KeyShift
 on:
   push:
-    branches: [master, keyshift-monochrome-ux, keyshift-mobile-wav-stability, keyshift-mobile-audio-playback-fix, keyshift-key-clarity-chrome-audio, keyshift-restore-audio-activation]
+    branches: [master, keyshift-monochrome-ux, keyshift-mobile-wav-stability, keyshift-mobile-audio-playback-fix, keyshift-key-clarity-chrome-audio, keyshift-restore-audio-activation, keyshift-practice-view]
     paths:
       - 'keyshift/source/**'
       - '.github/workflows/keyshift-build.yml'
@@ -25,8 +25,7 @@ jobs:
           node --check src/media.js
           node --check src/app.js
           node --check src/player.js
-          node tests/wav.test.mjs
-          node tests/player.test.mjs
+          npm test
           npm run build
       - name: Commit generated HTML if changed
         run: |

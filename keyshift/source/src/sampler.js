@@ -31,7 +31,7 @@ export class PianoSampler {
   }
 
   // amp: 0..1 (velocity / 127). Returns a voice handle for stopping early.
-  play(midi, when, dur, amp) {
+  play(midi, when, dur, amp, destination = this.dest) {
     if (!this.ready) return null;
     let base = this.keys[0];
     for (const k of this.keys) if (Math.abs(k - midi) < Math.abs(base - midi)) base = k;
@@ -48,7 +48,7 @@ export class PianoSampler {
     const end = when + Math.max(0.08, dur);
     g.gain.setValueAtTime(level, when);
     g.gain.setTargetAtTime(0, end, 0.11); // damper
-    src.connect(lp).connect(g).connect(this.dest);
+    src.connect(lp).connect(g).connect(destination);
     src.start(when);
     src.stop(end + 0.8);
     const voice = { src, g, onEnd: null };
