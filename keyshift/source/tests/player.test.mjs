@@ -32,9 +32,11 @@ class FakeContext {
       disconnect() {},
     };
   }
+  async decodeAudioData() { return {}; }
   async resume() { unlockCalls++; this.state = 'running'; }
   async close() { this.state = 'closed'; }
 }
+globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) });
 globalThis.AudioBuffer = FakeBuffer;
 globalThis.window = {
   AudioContext: FakeContext,
@@ -72,3 +74,31 @@ await player.play();
 assert.equal(starts, 3, 'audio plays again after recovery');
 player.pause();
 console.log('Mobile native audio playback and sound recovery tests passed');
+
+// Independent source time, pitch ratio and held notes across live changes.
+const calls = [];
+player.voice = (...args) => calls.push(args);
+await player.setAudio(new Float32Array(24000 * 5), 24000, [{ t: 0.1, d: 2, p: 61, a: 0.6 }]);
+player.setMix(true, true);
+player.setSemitones(-2);
+player.setSpeed(0.5);
+await player.play(0.5);
+assert.equal(calls.at(-1)[0], 59);
+assert.ok(Math.abs(calls.at(-1)[2] - 3.2) < 1e-6);
+player.ctx.currentTime = player.anchorCtx + 1;
+assert.equal(player.position, 1);
+player.setSpeed(0.25);
+assert.equal(player.position, 1);
+assert.equal(player.stream.step, 0.25 / 2 ** (-2 / 12));
+player.ctx.currentTime = player.anchorCtx + 1;
+assert.equal(player.position, 1.25);
+player.setSemitones(2);
+assert.equal(player.position, 1.25);
+assert.equal(calls.at(-1)[0], 63);
+player.setLoop({ a: 0.5, b: 1.5 });
+player.ctx.currentTime = player.anchorCtx + 1.2;
+player.tick();
+assert.equal(player.position, 0.5);
+player.pause();
+assert.equal(player.sources.size, 0);
+console.log('Speed, transposition, held notes and loop tests passed');

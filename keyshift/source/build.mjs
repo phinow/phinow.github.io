@@ -17,11 +17,17 @@ const modelJSON = JSON.parse(fs.readFileSync('node_modules/@spotify/basic-pitch/
 delete modelJSON.weightsManifest[0].paths;
 const weights = fs.readFileSync('node_modules/@spotify/basic-pitch/model/group1-shard1of1.bin').toString('base64');
 const demo = fs.readFileSync('data/demo_notes.json', 'utf8');
-const stretch = fs.readFileSync('node_modules/signalsmith-stretch/SignalsmithStretch.js', 'utf8');
 const safe = s => s.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
 const data = `var MODEL_JSON=${JSON.stringify(modelJSON)};var MODEL_B64="${weights}";var DEMO_NOTES=${demo};`;
 let html = fs.readFileSync('src/template.html', 'utf8');
-html = html.replace('<script>/*__DATA__*/</script>', () => `<script>${safe(data)}</script>\n<script>${safe(stretch)}</script>`);
+for (const font of ['space-grotesk', 'dm-sans']) {
+  const dir = 'node_modules/@fontsource-variable/' + font;
+  const face = fs.readFileSync(dir + '/files/' + font + '-latin-wght-normal.woff2');
+  html = html.replace('__' + font + '__', face.toString('base64'));
+  const license = fs.readFileSync(dir + '/LICENSE', 'utf8');
+  html = html.replace('</head>', () => '<!-- ' + font + '\n' + license + ' -->\n</head>');
+}
+html = html.replace('<script>/*__DATA__*/</script>', () => `<script>${safe(data)}</script>`);
 html = html.replace('<script>/*__APP__*/</script>', () => `<script>${safe(app)}</script>`);
 // The page's other files (ort/, models/, piano/, demo.mp3, coi-serviceworker.min.js) live next to
 // index.html in the keyshift folder and are not touched by the build.

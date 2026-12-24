@@ -4,10 +4,12 @@ See and hear a piano tutorial in the key you play it in. Open a tutorial recorde
 
 - **Open a tutorial:** any audio or video file (MP4, MOV, M4A, MP3, WAV), up to 40 minutes. From MP4, MOV and M4A files KeyShift reads only the sound, so a large screen recording opens in seconds without filling the memory. On a phone, screen-record the YouTube video with sound on, then open the recording.
 - **Record a tab (desktop Chrome or Edge):** press Record a tab, pick the YouTube tab, turn on "Also share tab audio", play the part you want, then press Stop recording.
-- **Accuracy:** Best uses a piano model (Sony's hFT-Transformer), which gets nearly every note right on clear piano recordings; it runs on the graphics chip through WebGPU, or on the processor when there is none (slower). Quick uses Spotify's Basic Pitch: fast, rougher, works for any instrument.
-- **Transcribe:** starts by itself on the whole file (up to 20 minutes at a time; change Start and End to do less). Notes and chords appear half a minute at a time, so you can play what is ready while the rest is written out. Stop keeps what is done. Use Low sensitivity when the teacher talks over the playing.
-- **Key:** KeyShift guesses the original key. Change "Played in" if the teacher names a different one, then pick the key you want. Nearest, Up and Down choose which way it moves (Eb to Db is down 2).
-- **Player:** notes fall onto a keyboard with their names (right hand dark, left hand below middle C grey). Drag the notes to scrub. Previous and next jump by chord, the loop button repeats the current chord, and Speed slows the audio down to 50% without changing the pitch. Hear the tutorial audio, the written-out notes on a sampled grand piano, or both.
+- **Transcription settings** let you choose a section, sensitivity and model. Best uses Sony's hFT-Transformer for piano. Quick uses Spotify's Basic Pitch for a faster estimate. Try Low sensitivity when the teacher talks. Speech, pedals, other instruments and overlapping harmonics can all affect note detection.
+- **Transcribe** starts on upload. On a computer you can work on 20 minutes at a time. On phones the first minute uses Quick by default, with a two-minute section limit. Stop keeps the notes already found.
+- **Played in** is the estimated original key. Correct it if needed, then pick your target under **Play in**. Choose Nearest, Up or Down in Transcription settings.
+- **Keyboard** fills every sounding key. Blue indicates notes below middle C and orange indicates middle C and above. These are approximate hand assignments. Tap or hold a key to preview it. On narrow screens use Zoom in for larger keys and Fit keys to see the full range.
+- **Speed** adjusts the recording, piano, falling notes and playhead together from 25% to 100%, in 5% steps. Four presets sit below the slider. A streaming overlap-add time stretcher keeps pitch independent of tempo. Extreme settings can sound less natural.
+- **Player** lets you hear the recording, the detected notes or both. Drag the falling notes or use the timeline to seek, jump by chord or loop a section. Restart sound recreates the browser audio output at the current position.
 - **Chord chart:** big name in the new key, small name as the tutorial plays it. Tap one to jump there.
 - **Save:** a MIDI file and a chord sheet, both in the new key.
 - **Private:** both note models run in the browser. Files are not uploaded.
@@ -21,6 +23,7 @@ Keys: Space plays or pauses, Left and Right move by chord, L loops the chord.
 ```
 cd keyshift/source
 npm ci
+npm test
 npm run build
 ```
 
@@ -39,5 +42,5 @@ The build writes `../index.html` (the app, the quick model and the example's not
 - Salamander Grand Piano by Alexander Holm, CC BY 3.0.
 - Basic Pitch by Spotify, Apache License 2.0.
 - mp4box.js, BSD 3-Clause License.
-- Signalsmith Stretch by Signalsmith Audio, MIT License.
+- Space Grotesk and DM Sans via Fontsource, SIL Open Font License 1.1. The build embeds their licenses.
 - TensorFlow.js, Apache License 2.0. @tonejs/midi, MIT License.

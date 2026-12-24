@@ -1,3 +1,4 @@
+import { mergeChunk } from './notes.js';
 import { loadModel, transcribe, backendName, MODEL_RATE } from './engine.js';
 import { HFT, blockInput, extractNotes, frameCount, HFT_SENSITIVITY } from './hft.js';
 import { loadHftEngine, runBlock, engineInfo } from './hftEngine.js';
@@ -19,11 +20,13 @@ const S = {
   sourceName: 'Example: Eb gospel progression',
   fileBase: 'example',
   isDemo: true,
+  missingDemo: false,
   mono: null,         // whole file, mono, at sr
   sr: 44100,
   fromManual: false,  // the viewer picked "Played in" themselves
   running: false,
   stopAsked: false,
+  longest: 0,
   notes: [],          // transcribed notes, original pitch, section-relative times
   chords: [],         // chord segments, original pitch
   key: null,
@@ -46,6 +49,11 @@ function fmt(t) {
   const m = Math.floor(t / 60);
   const s = Math.floor(t % 60);
   return m + ':' + String(s).padStart(2, '0');
+}
+
+function sectionEnd(seconds) {
+  const tenths = Math.ceil(seconds * 10);
+  return fmt(tenths / 10) + (tenths % 10 ? '.' + tenths % 10 : '');
 }
 
 function parseTime(str) {
@@ -116,6 +124,7 @@ function recompute() {
 
 function analyze(notes, duration) {
   S.notes = notes;
+  S.longest = notes.reduce((max, n) => Math.max(max, n.d), 0);
   S.key = detectKey(notes);
   if (!S.fromManual) {
     S.fromId = defaultKeyId(S.key.pc, S.key.mode);
@@ -140,7 +149,7 @@ function renderChart() {
     b.innerHTML = '<span class="ct">' + fmt(c.start) + '</span><span class="cn"></span><span class="co"></span>';
     b.querySelector('.cn').textContent = chordName(c, S.semis, nmTo);
     b.querySelector('.co').textContent = chordName(c, 0, nmFrom);
-    b.addEventListener('click', () => { player.seek(c.start); if (player.loop) setLoopTo(c); draw(true); });
+    b.addEventListener('click', () => { if (player.loop) setLoopTo(c); player.seek(c.start); draw(true); });
     li.appendChild(b);
     ol.appendChild(li);
   });
@@ -173,6 +182,8 @@ function updateNow(pos) {
     if (items[i]) items[i].classList.add('now');
     lastChartIdx = i;
   }
+  $('seek').value = player.duration ? pos / player.duration * 10000 : 0;
+  $('seek').setAttribute('aria-valuetext', fmt(pos));
   $('time').textContent = fmt(pos) + ' / ' + fmt(player.duration);
 }
 
@@ -189,23 +200,19 @@ function readColors() {
   const cs = getComputedStyle(document.documentElement);
   const g = n => cs.getPropertyValue(n).trim();
   colors = {
-    paper: g('--stage'), line: g('--line'), ink: g('--ink'), muted: g('--muted'),
+    paper: g('--stage'), line: '#3f475d', ink: '#f4f6ff', muted: '#8993ab',
     rh: g('--rh'), lh: g('--lh'), white: g('--piano-white'), black: g('--piano-black'), keyLine: g('--piano-outline'),
-    rhText: '#111827', lhText: matchMedia('(prefers-color-scheme: dark)').matches ? '#111827' : '#ffffff',
+    rhText: '#191425', lhText: '#101b32',
   };
 }
 
 function layoutKeyboard() {
-  // Fit the keyboard to the notes actually played, ignoring the odd stray note at either end.
+  // Include every transposed note, even isolated pitches and notes shifted past A0/C8.
   const pitches = S.notes.map(n => n.p + S.semis).sort((a, b) => a - b);
-  let lo = 48, hi = 72;
-  if (pitches.length) {
-    const cut = Math.floor(pitches.length * 0.005);
-    lo = pitches[cut];
-    hi = pitches[pitches.length - 1 - cut];
-  }
-  lo = Math.max(21, lo - 1);
-  hi = Math.min(108, hi + 1);
+  let lo = pitches.length ? pitches[0] - 1 : 48;
+  let hi = pitches.length ? pitches[pitches.length - 1] + 1 : 72;
+  if (lo === 20) lo++;
+  if (hi === 109) hi--;
   while (hi - lo < 24 && (lo > 21 || hi < 108)) {
     if (lo > 21) lo--;
     if (hi < 108) hi++;
@@ -216,9 +223,13 @@ function layoutKeyboard() {
   KB.hi = hi;
   const stage = $('stage');
   const avail = stage.clientWidth;
+  if (!avail) return;
   let whites = 0;
   for (let m = lo; m <= hi; m++) if (!BLACK.has(m % 12)) whites++;
-  KB.whiteW = Math.max(18, avail / whites);
+  const canZoom = avail / whites < 24;
+  $('zoom').hidden = !canZoom;
+  const zoom = canZoom && $('zoom').getAttribute('aria-pressed') === 'true';
+  KB.whiteW = zoom ? 28 : avail / whites;
   KB.width = Math.round(KB.whiteW * whites);
   KB.keys.clear();
   let wi = 0;
@@ -248,8 +259,8 @@ function layoutKeyboard() {
 
 function sizeCanvases() {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const rollH = Math.round(Math.min(340, Math.max(220, window.innerHeight * 0.36)));
-  const kbH = Math.round(Math.min(138, Math.max(102, KB.whiteW * 5.2)));
+  const rollH = Math.round(Math.min(320, Math.max(135, window.innerHeight * 0.255)));
+  const kbH = Math.round(Math.min(142, Math.max(90, KB.whiteW * 4.4)));
   for (const [id, h] of [['roll', rollH], ['kbd', kbH]]) {
     const c = $(id);
     c.style.width = KB.width + 'px';
@@ -271,7 +282,7 @@ function firstNoteIndex(t) {
 }
 
 function roundRect(ctx, x, y, w, h, r) {
-  r = Math.min(r, w / 2, h / 2);
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
   ctx.moveTo(x + r, y);
   ctx.arcTo(x + w, y, x + w, y + h, r);
@@ -287,14 +298,17 @@ function drawRoll(pos) {
   const W = KB.width, H = parseFloat(c.style.height);
   const visible = H / PX_PER_SEC;
   const yOf = t => H - (t - pos) * PX_PER_SEC;
-  ctx.fillStyle = colors.paper;
+  const backdrop = ctx.createLinearGradient(0, 0, 0, H);
+  backdrop.addColorStop(0, colors.paper);
+  backdrop.addColorStop(1, '#262d42');
+  ctx.fillStyle = backdrop;
   ctx.fillRect(0, 0, W, H);
 
   // Octave guides at every C, and lanes behind black keys.
   for (const [m, k] of KB.keys) {
     if (k.black) {
       ctx.fillStyle = colors.line;
-      ctx.globalAlpha = 0.35;
+      ctx.globalAlpha = 0.26;
       ctx.fillRect(k.x, 0, k.w, H);
       ctx.globalAlpha = 1;
     } else if (m % 12 === 0) {
@@ -316,24 +330,24 @@ function drawRoll(pos) {
   const nm = toNamer();
   ctx.textBaseline = 'alphabetic';
   ctx.font = '600 10px ' + getComputedStyle(document.body).getPropertyValue('--mono');
-  const start = firstNoteIndex(pos - 12);
+  const start = firstNoteIndex(pos - S.longest);
   for (let i = start; i < S.notes.length; i++) {
     const n = S.notes[i];
     if (n.t > pos + visible) break;
-    if (n.t + n.d < pos - 0.05) continue;
+    if (n.t + n.d <= pos) continue;
     const p = n.p + S.semis;
     const k = KB.keys.get(p);
     if (!k) continue;
     const yTop = Math.max(-4, yOf(n.t + n.d));
     const yBot = Math.min(H + 4, yOf(n.t));
     const active = n.t <= pos && pos < n.t + n.d;
-    const pad = k.black ? 1 : 2;
+    const pad = Math.min(k.w * 0.12, k.black ? 1 : 2);
     ctx.fillStyle = p < SPLIT ? colors.lh : colors.rh;
-    ctx.globalAlpha = active ? 1 : 0.94;
+    ctx.globalAlpha = active ? 1 : 0.88;
     roundRect(ctx, k.x + pad, yTop, k.w - pad * 2, Math.max(3, yBot - yTop), 3);
     ctx.fill();
     ctx.globalAlpha = 1;
-    if (yBot - yTop > 15 && yBot > 16) {
+    if (yBot - yTop > 15 && yBot > 16 && KB.whiteW >= 13) {
       const label = nm(p % 12);
       const tw = ctx.measureText(label).width;
       const bw = Math.max(k.w - pad * 2, tw + 6);
@@ -355,6 +369,7 @@ function drawRoll(pos) {
   for (const ch of S.playChords || []) {
     if (ch.start > pos + visible || ch.start < pos - 0.6) continue;
     const y = Math.round(yOf(ch.start));
+    if (y < 18 || y > H) continue;
     const label = chordName(ch, S.semis, nmTo);
     const tw = ctx.measureText(label).width;
     const lx = KB.width > $('stage').clientWidth ? $('stage').scrollLeft + 4 : 4;
@@ -367,76 +382,100 @@ function drawRoll(pos) {
   }
   ctx.textBaseline = 'alphabetic';
   // Hit line.
-  ctx.fillStyle = colors.ink;
+  ctx.fillStyle = '#0b0d18';
   ctx.fillRect(0, H - 2, W, 2);
 }
 
+const pressed = new Map();
+const BLACK_HEIGHT = 0.62;
+
 function drawKeyboard(pos) {
-  const c = $('kbd');
-  const ctx = c.getContext('2d');
-  const W = KB.width, H = parseFloat(c.style.height);
-  const active = new Map();
-  const start = firstNoteIndex(pos - 12);
-  for (let i = start; i < S.notes.length; i++) {
+  const c = $('kbd'), ctx = c.getContext('2d');
+  const H = parseFloat(c.style.height);
+  const active = new Set();
+  for (let i = firstNoteIndex(pos - S.longest); i < S.notes.length; i++) {
     const n = S.notes[i];
     if (n.t > pos) break;
-    if (pos < n.t + n.d) active.set(n.p + S.semis, n.p + S.semis < SPLIT ? 'lh' : 'rh');
+    if (pos < n.t + n.d) active.add(n.p + S.semis);
   }
-  ctx.clearRect(0, 0, W, H);
-  const blackH = H * 0.62;
+  for (const press of pressed.values()) active.add(press.midi);
   const nm = toNamer();
-  ctx.font = '600 10px ' + getComputedStyle(document.body).getPropertyValue('--mono');
-  for (const [m, k] of KB.keys) {
-    if (k.black) continue;
-    const a = active.get(m);
-    // Preserve the physical white-key identity even when a note is playing.
-    ctx.fillStyle = colors.white;
-    ctx.fillRect(k.x, 0, k.w, H);
-    ctx.strokeStyle = colors.keyLine;
-    ctx.lineWidth = 1;
-    ctx.strokeRect(k.x + 0.5, 0.5, k.w - 1, H - 1);
-    if (a) {
-      ctx.fillStyle = colors[a];
-      ctx.fillRect(k.x + 2, H - 12, Math.max(1, k.w - 4), 10);
-      ctx.strokeStyle = colors[a];
-      ctx.lineWidth = 3;
-      ctx.strokeRect(k.x + 2, 2, Math.max(1, k.w - 4), H - 4);
-    }
-    const label = (m % 12 === 0 ? 'C' + (Math.floor(m / 12) - 1) : (k.w >= 23 ? nm(m % 12) : ''));
-    if (label && k.w >= 11) {
-      ctx.fillStyle = '#17202c';
-      const tw = ctx.measureText(label).width;
-      if (tw < k.w) ctx.fillText(label, k.x + (k.w - tw) / 2, H - 6);
-    }
-  }
-  for (const [m, k] of KB.keys) {
-    if (!k.black) continue;
-    const a = active.get(m);
-    ctx.fillStyle = colors.black;
-    roundRect(ctx, k.x, -3, k.w, blackH + 3, 3);
-    ctx.fill();
-    if (a) {
-      ctx.strokeStyle = colors[a];
-      ctx.lineWidth = 3;
-      roundRect(ctx, k.x + 1.5, 1, k.w - 3, blackH - 3, 2);
-      ctx.stroke();
-      ctx.fillStyle = colors[a];
-      ctx.fillRect(k.x + 3, blackH - 8, Math.max(1, k.w - 6), 6);
-    }
-    if (a && k.w >= 9) {
-      ctx.fillStyle = '#ffffff';
-      const label = nm(m % 12);
-      ctx.save();
-      ctx.font = '600 9px ' + getComputedStyle(document.body).getPropertyValue('--mono');
-      const tw = ctx.measureText(label).width;
-      if (tw < k.w + 4) ctx.fillText(label, k.x + (k.w - tw) / 2, blackH - 5);
-      ctx.restore();
-    }
-  }
+  const mono = getComputedStyle(document.body).getPropertyValue('--mono');
+  ctx.textAlign = 'center';
   ctx.fillStyle = colors.keyLine;
-  ctx.fillRect(0, 0, W, 1);
-  const names = [...active.keys()].sort((a, b) => a - b).map(m => midiName(m, nm));
-  $('kbdLive').textContent = names.length ? 'Keys down: ' + names.join(' ') : '';
+  ctx.fillRect(0, 0, KB.width, H);
+  // White keys were inserted first. Paint the raised keys last, with a dark
+  // separator even when two adjacent key faces have the same hand colour.
+  for (const [m, k] of KB.keys) {
+    const down = active.has(m);
+    const h = k.black ? H * BLACK_HEIGHT : H;
+    const x = Math.round(k.x), w = Math.max(2, Math.round(k.x + k.w) - x);
+    const hand = m < SPLIT ? colors.lh : colors.rh;
+    if (k.black) {
+      ctx.fillStyle = '#070a13';
+      roundRect(ctx, x - 1, -4, w + 2, h + 5, 4);
+      ctx.fill();
+    }
+    ctx.fillStyle = down ? hand : k.black ? colors.black : colors.white;
+    roundRect(ctx, x, -4, w - (k.black ? 0 : 1), h + 3, 3);
+    ctx.fill();
+    if ((k.black && !down) || (w < 8 && k.black)) continue;
+    const label = m % 12 === 0 ? midiName(m, nm) : nm(m % 12);
+    if (!down && w < 20 && m % 12 !== 0) continue;
+    ctx.font = (down ? 'bold ' : '600 ') + (w < 20 ? 10 : 12) + 'px ' + mono;
+    ctx.fillStyle = down ? '#0b1020' : m % 12 === 0 ? '#161b2a' : '#52596d';
+    ctx.fillText(label, x + w / 2, h - 9, Math.max(7, w - 2));
+  }
+  const names = [...active].sort((a, b) => a - b).map(m => midiName(m, nm));
+  $('kbdLive').textContent = names.length ? names.join('  ') : 'Tap a key to hear it';
+}
+
+function bindKeyboard() {
+  const c = $('kbd');
+  function release(id) {
+    const press = pressed.get(id);
+    if (!press) return;
+    pressed.delete(id);
+    const v = press.voice;
+    if (v) {
+      const t = v.g.context.currentTime;
+      v.g.gain.cancelScheduledValues(t);
+      v.g.gain.setTargetAtTime(0, t, 0.025);
+      for (const node of v.src ? [v.src] : [v.o1, v.o2]) node.stop(t + 0.15);
+    }
+    draw(true);
+  }
+  async function hit(e) {
+    const r = c.getBoundingClientRect();
+    const x = e.clientX - r.left, y = (e.clientY - r.top) / r.height;
+    let midi;
+    if (y >= 0 && y < 1) {
+      // Last matching key is on top, just as in drawKeyboard.
+      for (const [m, k] of KB.keys) {
+        if (x >= Math.round(k.x) && x < Math.round(k.x + k.w) && (!k.black || y < BLACK_HEIGHT)) midi = m;
+      }
+    }
+    const id = e.pointerId;
+    if (pressed.get(id)?.midi === midi) return;
+    release(id);
+    if (midi === undefined) return;
+    const press = { midi };
+    pressed.set(id, press);
+    draw(true);
+    try {
+      await player.ensureContext();
+      if (player.ctx.state !== 'running') await player.ctx.resume();
+      if (pressed.get(id) === press) press.voice = player.voice(midi, player.ctx.currentTime, 6, 0.58, true);
+    } catch (err) { showError('Could not preview the key. Try Restart sound.'); }
+  }
+  c.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    c.setPointerCapture(e.pointerId);
+    hit(e);
+  });
+  c.addEventListener('pointermove', e => { if (c.hasPointerCapture(e.pointerId)) hit(e); });
+  for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) c.addEventListener(event, e => release(e.pointerId));
+  window.addEventListener('blur', () => { for (const id of pressed.keys()) release(id); });
 }
 
 let dirty = true;
@@ -445,7 +484,7 @@ function draw(force) {
 }
 
 function frame() {
-  if (dirty || player.playing) {
+  if (KB.width && (dirty || player.playing)) {
     const pos = player.position;
     drawRoll(pos);
     drawKeyboard(pos);
@@ -471,7 +510,6 @@ async function togglePlay() {
     else {
       // Always request audio from the user's direct tap for iOS Safari autoplay rules.
       await player.play();
-      showModeNote();
     }
     showError('');
   } catch (e) {
@@ -479,14 +517,6 @@ async function togglePlay() {
     showError('Audio could not start: ' + (e?.message || 'unknown problem') + '. Tap Play again, or check your device audio settings.');
   }
   draw(true);
-}
-
-function showModeNote() {
-  if (player.mode === 'tape') {
-    $('modeNote').hidden = false;
-    $('modeNote').textContent = 'This browser cannot change pitch and speed separately, so the audio plays slower or faster along with the key change. The notes and chords are still correct.';
-    $('speed').disabled = true;
-  }
 }
 
 function currentChord() {
@@ -512,8 +542,8 @@ function prevChord() {
   if (!list.length) return;
   let target = i < 0 ? 0 : i;
   if (i >= 0 && player.position - list[i].start < 0.6) target = Math.max(0, i - 1);
-  player.seek(list[target].start);
   if (player.loop) setLoopTo(list[target]);
+  player.seek(list[target].start);
   draw(true);
 }
 
@@ -521,8 +551,8 @@ function nextChord() {
   const { i, list } = currentChord();
   if (!list.length) return;
   const target = Math.min(list.length - 1, i + 1);
-  player.seek(list[target].start);
   if (player.loop) setLoopTo(list[target]);
+  player.seek(list[target].start);
   draw(true);
 }
 
@@ -537,6 +567,10 @@ function toggleLoop() {
 }
 
 function setHear(v) {
+  if (S.missingDemo && v !== 'notes') {
+    showError('Open a tutorial to hear its recording. Only the example notes are available.');
+    return;
+  }
   S.hear = v;
   setSeg('hearSeg', v);
   player.setMix(v !== 'notes', v !== 'audio');
@@ -563,7 +597,7 @@ function bindScrub() {
     if (!drag) return;
     const resume = drag.wasPlaying;
     drag = null;
-    if (resume) player.play();
+    if (resume) togglePlay();
     draw(true);
   };
   roll.addEventListener('pointerup', end);
@@ -584,12 +618,9 @@ function hideProgress() {
 
 function setBusy(b) {
   S.busy = b;
-  for (const id of ['fileLabel', 'secStart', 'secEnd', 'sens', 'recordBtn']) {
-    const el = $(id);
-    if (el.tagName === 'LABEL') el.classList.toggle('disabled', b);
-    else el.disabled = b;
-  }
+  for (const id of ['fileLabel', 'secStart', 'secEnd', 'sens', 'recordBtn']) $(id).disabled = b;
   $('fileInput').disabled = b;
+
   $('transcribeBtn').disabled = b && !S.running;
   $('transcribeBtn').textContent = S.running ? 'Stop' : 'Transcribe';
   $('transcribeBtn').classList.toggle('stop', S.running);
@@ -618,7 +649,6 @@ async function loadMedia(file, name) {
   setProgress(0.02, 'Opening ' + name + '…');
   try {
     await player.ensureContext();
-    showModeNote();
     player.pause();
     // Release old source buffers before allocating another large decoded recording.
     S.mono = null;
@@ -627,6 +657,10 @@ async function loadMedia(file, name) {
     const { mono, sampleRate } = await openMedia(file, player.ctx, p => setProgress(p, 'Reading the sound from ' + name + '… ' + Math.round(p * 100) + '%'));
     S.mono = mono;
     S.sr = sampleRate;
+    if (S.missingDemo) {
+      S.missingDemo = false;
+      setHear('audio');
+    }
     S.isDemo = false;
     S.fromManual = false;
     S.sourceName = name;
@@ -635,13 +669,16 @@ async function loadMedia(file, name) {
     $('sourceName').textContent = name;
     $('secStart').value = '0:00';
     const mobile = isMemoryConstrained();
-    $('secEnd').value = fmt(Math.min(dur, mobile ? MOBILE_INITIAL_SECTION : MAX_SECTION));
+    $('secEnd').value = sectionEnd(Math.min(dur, mobile ? MOBILE_INITIAL_SECTION : MAX_SECTION));
     $('sourceNote').textContent = 'Length ' + fmt(dur) + '. ' + (mobile
       ? 'For stability on phones, KeyShift starts with the first minute using Quick transcription. You can change Start and End to analyze other parts (up to 2 minutes at a time).'
       : (dur > MAX_SECTION ? 'Up to 20 minutes can be done at once.' : 'Ready to transcribe.'));
     hideProgress();
     setBusy(false);
+    const wasOpen = $('analysis').open;
+    $('analysis').open = true;
     await runTranscribe();
+    if (!wasOpen && !$('sourceError').textContent && !S.stopAsked) $('analysis').open = false;
   } catch (e) {
     console.error(e);
     hideProgress();
@@ -705,7 +742,7 @@ async function runTranscribe() {
       analyze(notes, dur);
       const stopped = S.stopAsked;
       const end = stopped ? a + Math.min(dur, ctx.done) : b;
-      $('sourceNote').textContent = (stopped ? 'Stopped. ' : '') + 'Transcribed ' + fmt(a) + ' to ' + fmt(end) + ': ' + notes.length + ' notes, ' + S.playChords.length + ' chord changes.';
+      $('sourceNote').textContent = (stopped ? 'Stopped. ' : '') + 'Transcribed ' + fmt(a) + ' to ' + sectionEnd(end) + ': ' + notes.length + (notes.length === 1 ? ' note, ' : ' notes, ') + S.playChords.length + (S.playChords.length === 1 ? ' chord.' : ' chords.');
       $('engineInfo').textContent = engineLine(engine);
     }
   } catch (e) {
@@ -807,12 +844,7 @@ async function transcribeQuick(section, sr, notes, ctx) {
       reportProgress(ctx, c0 + p * (c1 - c0), 'Writing out the notes (quick)');
     }, () => S.stopAsked, isMemoryConstrained() ? 1 : 2);
     if (raw === null) break;
-    const last = c1 >= dur - 0.05;
-    const fresh = raw
-      .map(n => ({ t: n.t + s0, d: n.d, p: n.p, a: n.a }))
-      .filter(n => n.t >= c0 && (n.t < c1 || last));
-    for (const n of fresh) notes.push(n);
-    notes.sort((x, y) => x.t - y.t || x.p - y.p);
+    mergeChunk(notes, raw, s0, c0, c1, dur);
     ctx.done = c1;
     publish(notes, c1, ctx);
     await new Promise(r => setTimeout(r, 0));
@@ -829,6 +861,13 @@ function fmtEta(sec) {
 let rec = null;
 function setupRecording() {
   const btn = $('recordBtn');
+  const compact = matchMedia('(max-width:580px)');
+  const placeRecord = () => {
+    if (compact.matches) $('analysis').append(btn);
+    else $('fileLabel').before(btn);
+  };
+  placeRecord();
+  compact.addEventListener?.('change', placeRecord);
   const canRecord = !insideClaude() && navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function' && typeof MediaRecorder !== 'undefined';
   if (!canRecord) { btn.hidden = true; return; }
   btn.hidden = false;
@@ -913,17 +952,23 @@ async function loadDemo() {
   // by the same piano model the app uses.
   const notes = DEMO_NOTES.map(([t, d, p, a]) => ({ t, d, p, a }));
   const sr = 44100;
-  let data;
+  let data, missing = false;
   try {
     const r = await fetch(new URL('demo.mp3', ASSET_BASE).href);
     const decoded = await new OfflineAudioContext(1, 1, sr).decodeAudioData(await r.arrayBuffer());
     data = decoded.getChannelData(0).slice();
   } catch (e) {
+    missing = true;
     console.warn('Example recording unavailable', e);
     data = new Float32Array(Math.ceil((notes[notes.length - 1].t + 3) * sr));
   }
   // The demo MP3 may finish downloading after the user's WAV has already loaded.
   if (uploadingUserFile || !S.isDemo) return;
+  S.missingDemo = missing;
+  if (missing) {
+    setHear('notes');
+    $('sourceNote').textContent = 'The example recording is unavailable. You can still play its notes.';
+  }
   S.mono = data;
   S.sr = sr;
   player.audio = data;
@@ -931,7 +976,7 @@ async function loadDemo() {
   player.notes = notes;
   const buf = { duration: data.length / sr };
   $('secStart').value = '0:00';
-  $('secEnd').value = fmt(buf.duration);
+  $('secEnd').value = sectionEnd(buf.duration);
   analyze(notes, buf.duration);
   // Prefer the viewer's last target key once the example is analysed.
   const savedTo = store.get('toKey', 'Db');
@@ -951,6 +996,7 @@ function init() {
   readColors();
   $('sens').value = store.get('sens', 'normal');
 
+  $('fileLabel').addEventListener('click', () => $('fileInput').click());
   $('fileInput').addEventListener('change', async e => {
     const f = e.target.files[0];
     e.target.value = '';
@@ -967,8 +1013,8 @@ function init() {
     if (f && !S.busy) await loadMedia(f, f.name);
   });
   $('transcribeBtn').addEventListener('click', async () => {
+    if (S.missingDemo) { showError('Open a recording to transcribe. The example audio is unavailable.'); return; }
     await player.ensureContext();
-    showModeNote();
     runTranscribe();
   });
   $('sens').addEventListener('change', () => store.set('sens', $('sens').value));
@@ -985,7 +1031,7 @@ function init() {
   $('engine').addEventListener('change', () => store.set('engine', $('engine').value));
   if (isMemoryConstrained()) {
     const piano = $('engine').querySelector('option[value="piano"]');
-    if (piano) piano.textContent = 'Best: piano model (high memory, desktop recommended)';
+    if (piano) piano.textContent = 'Best · Piano (high memory)';
   }
 
   $('fromKey').addEventListener('change', () => { S.fromId = $('fromKey').value; S.fromManual = true; recompute(); });
@@ -1001,7 +1047,6 @@ function init() {
     try {
       showError('');
       await player.resetAudioOutput();
-      showModeNote();
       if (player.audio) await player.play();
       draw(true);
     } catch (e) {
@@ -1011,11 +1056,30 @@ function init() {
   $('prevBtn').addEventListener('click', prevChord);
   $('nextBtn').addEventListener('click', nextChord);
   $('loopBtn').addEventListener('click', toggleLoop);
+  $('seek').addEventListener('input', () => {
+    const pos = player.duration * Number($('seek').value) / 10000;
+    if (player.loop && (pos < player.loop.a || pos >= player.loop.b)) clearLoop();
+    player.seek(pos);
+    draw(true);
+  });
   $('speed').addEventListener('input', () => {
     const v = Number($('speed').value);
     $('speedOut').textContent = v + '%';
     player.setSpeed(v / 100);
+    setSeg('presets', String(v));
     draw(true);
+  });
+  for (const b of $('presets').querySelectorAll('button')) {
+    b.addEventListener('click', () => {
+      $('speed').value = b.dataset.v;
+      $('speed').dispatchEvent(new Event('input'));
+    });
+  }
+  setSeg('presets', '100');
+  $('theme').addEventListener('click', () => {
+    const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = theme;
+    store.set('theme', theme);
   });
   $('midiBtn').addEventListener('click', () => save('midi'));
   $('sheetBtn').addEventListener('click', () => save('sheet'));
@@ -1023,21 +1087,37 @@ function init() {
 
   document.addEventListener('keydown', e => {
     if (e.target.closest('input, select, textarea')) return;
+    if (e.code === 'Space' && e.target.closest('summary,button:focus-visible')) return;
     if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); prevChord(); }
     else if (e.key === 'ArrowRight') { e.preventDefault(); nextChord(); }
     else if (e.key === 'l' || e.key === 'L') toggleLoop();
   });
 
-  const mq = window.matchMedia('(prefers-color-scheme: dark)');
   const retheme = () => { readColors(); draw(true); };
-  if (mq.addEventListener) mq.addEventListener('change', retheme);
   new MutationObserver(retheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-  new ResizeObserver(() => { layoutKeyboard(); draw(true); }).observe($('stage'));
+  // Defer canvas resizing until after layout. A change to the canvas height
+  // must not trigger another synchronous ResizeObserver notification.
+  let resizeFrame;
+  const resize = () => {
+    cancelAnimationFrame(resizeFrame);
+    resizeFrame = requestAnimationFrame(() => { layoutKeyboard(); draw(true); });
+  };
+  new ResizeObserver(resize).observe($('stage'));
+  window.addEventListener('resize', resize);
   document.fonts && document.fonts.ready.then(() => draw(true));
 
   if (insideClaude()) $('saveNote').textContent = 'Both are saved in the new key. Here the MIDI file comes inside a .zip.';
   bindScrub();
+  $('zoom').addEventListener('click', () => {
+    const enlarge = $('zoom').getAttribute('aria-pressed') !== 'true';
+    $('zoom').setAttribute('aria-pressed', String(enlarge));
+    $('zoom').textContent = enlarge ? 'Fit keys' : 'Zoom in';
+    layoutKeyboard();
+    draw(true);
+  });
+  bindKeyboard();
+  layoutKeyboard();
   setupRecording();
   setHear('audio');
   requestAnimationFrame(frame);

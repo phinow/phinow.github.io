@@ -148,19 +148,15 @@ function peaks(arr, nF, j, thr) {
   for (let i = 0; i < nF; i++) {
     const v = arr[i * 88 + j];
     if (v < thr) continue;
-    let left = true;
-    for (let ii = i - 1; ii >= 0; ii--) {
-      const u = arr[ii * 88 + j];
-      if (v > u) { left = true; break; }
-      if (v < u) { left = false; break; }
+    // A flat peak is one attack, even if several quantized frames tie.
+    const first = i;
+    while (i + 1 < nF && arr[(i + 1) * 88 + j] === v) i++;
+    if ((first && arr[(first - 1) * 88 + j] > v) ||
+        (i + 1 < nF && arr[(i + 1) * 88 + j] > v)) continue;
+    if (i > first) {
+      out.push({ loc: Math.round((first + i) / 2), t: (first + i) * hop / 2 });
+      continue;
     }
-    let right = true;
-    for (let ii = i + 1; ii < nF; ii++) {
-      const u = arr[ii * 88 + j];
-      if (v > u) { right = true; break; }
-      if (v < u) { right = false; break; }
-    }
-    if (!(left && right)) continue;
     let t;
     if (i === 0 || i === nF - 1) t = i * hop;
     else {
