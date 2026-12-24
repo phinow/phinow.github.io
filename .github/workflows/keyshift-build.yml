@@ -26,6 +26,7 @@ jobs:
           node --check src/app.js
           node --check src/player.js
           node tests/wav.test.mjs
+          node tests/player.test.mjs
           npm run build
       - name: Commit generated HTML if changed
         run: |
