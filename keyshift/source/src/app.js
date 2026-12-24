@@ -191,6 +191,7 @@ function readColors() {
   colors = {
     paper: g('--stage'), line: g('--line'), ink: g('--ink'), muted: g('--muted'),
     rh: g('--rh'), lh: g('--lh'), white: g('--piano-white'), black: g('--piano-black'), keyLine: g('--piano-outline'),
+    rhText: '#111827', lhText: matchMedia('(prefers-color-scheme: dark)').matches ? '#111827' : '#ffffff',
   };
 }
 
@@ -343,7 +344,7 @@ function drawRoll(pos) {
         roundRect(ctx, bx, by, bw, 13, 3);
         ctx.fill();
       }
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = p < SPLIT ? colors.lhText : colors.rhText;
       ctx.fillText(label, k.x + (k.w - tw) / 2, by + 10);
     }
   }
