@@ -83,7 +83,7 @@ details[open] summary:after{transform:rotate(225deg);margin-bottom:-4px}
 #shiftText{order:2;margin-left:auto;font-weight:500}
 .settings{display:flex;align-items:end;gap:14px;border-top:1px solid var(--line);padding-top:14px;margin-top:12px;flex-wrap:wrap}
 .direction{flex-direction:column;align-items:start;gap:5px;font-size:13px}
-.fields{display:grid;grid-template-columns:1fr 1fr 2fr 2fr;gap:12px;flex:1 1 550px}
+.fields{display:grid;grid-template-columns:1fr 1fr 2fr 2fr 2fr;gap:12px;flex:1 1 550px}
 .field{display:grid;gap:4px;min-width:0}
 .field>*{width:100%}
 .note,.progress,.error{margin-top:10px}
@@ -162,6 +162,7 @@ footer{padding:20px 8px 32px;line-height:1.65;font-size:12px}
  .legend{display:grid;gap:3px;font-size:12px}
  .hint{display:none}
  .fields{grid-template-columns:1fr 1fr}
+ .voices{grid-column:1/-1}
  .settings{gap:10px}
  .settings .btn{width:100%}
 }
@@ -273,6 +274,12 @@ footer{padding:20px 8px 32px;line-height:1.65;font-size:12px}
           <option value="high">High · Soft notes</option>
         </select>
       </label>
+      <label class="field voices">Singing and talking
+        <select id="voices">
+          <option value="remove">Remove first</option>
+          <option value="keep">Leave in</option>
+        </select>
+      </label>
     </div>
     <button id="transcribeBtn" class="btn primary wide" type="button">Transcribe</button>
       </div>
@@ -342,9 +349,9 @@ footer{padding:20px 8px 32px;line-height:1.65;font-size:12px}
 </main>
 <footer>
   <p>Blue marks notes below middle C. Orange marks middle C and above. Hand assignments are estimates.</p>
-  <p>Open a video or audio file to start. For the clearest notes, use a solo piano recording and choose Best in Transcription settings.</p>
+  <p>Open a video or audio file to start. If someone sings or talks over the piano, keep Singing and talking on Remove first in Transcription settings. The recording you hear is not changed.</p>
   <p>Transcription runs on your device. Your files stay private. <span id="engineInfo"></span></p>
-  <p>Piano model: Sony's hFT-Transformer (MIT licence), trained on the MAESTRO recordings (CC BY-NC-SA 4.0). Quick model: Spotify's Basic Pitch. Piano sound: Salamander Grand Piano by Alexander Holm (CC BY 3.0).</p>
+  <p>Piano model: Sony's hFT-Transformer (MIT licence), trained on the MAESTRO recordings (CC BY-NC-SA 4.0). Quick model: Spotify's Basic Pitch. Singing and talking are removed with MDX-Net models from Ultimate Vocal Remover (MIT licence). Piano sound: Salamander Grand Piano by Alexander Holm (CC BY 3.0).</p>
   <p>Keys: Space play or pause, Left and Right arrows move by chord, L loops the chord.</p>
 </footer>
 

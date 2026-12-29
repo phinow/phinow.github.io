@@ -2,6 +2,7 @@ import { mergeChunk } from './notes.js';
 import { loadModel, transcribe, backendName, MODEL_RATE } from './engine.js';
 import { HFT, blockInput, extractNotes, frameCount, HFT_SENSITIVITY } from './hft.js';
 import { loadHftEngine, runBlock, engineInfo } from './hftEngine.js';
+import { openCleaner, VOCAL_RATE } from './vocals.js';
 import { openMedia, resampleMono } from './media.js';
 import { Player } from './player.js';
 import {
@@ -618,7 +619,7 @@ function hideProgress() {
 
 function setBusy(b) {
   S.busy = b;
-  for (const id of ['fileLabel', 'secStart', 'secEnd', 'sens', 'recordBtn']) $(id).disabled = b;
+  for (const id of ['fileLabel', 'secStart', 'secEnd', 'sens', 'voices', 'recordBtn']) $(id).disabled = b;
   $('fileInput').disabled = b;
 
   $('transcribeBtn').disabled = b && !S.running;
@@ -652,6 +653,7 @@ async function loadMedia(file, name) {
     player.pause();
     // Release old source buffers before allocating another large decoded recording.
     S.mono = null;
+    cleaned = null;
     player.audio = null;
     player.tapeBuffer = null;
     const { mono, sampleRate } = await openMedia(file, player.ctx, p => setProgress(p, 'Reading the sound from ' + name + '… ' + Math.round(p * 100) + '%'));
@@ -689,6 +691,7 @@ async function loadMedia(file, name) {
 
 const CHUNK = 30;   // seconds of audio per pass of the quick model
 const CONTEXT = 1;  // extra second either side so notes at the edges are not cut
+const CLEAN_SHARE = 0.75; // how much of the waiting time taking the voice out usually needs
 const HFT_CHUNK_BLOCKS = 8; // piano model: refresh notes and chords every 8 blocks (about 16 s)
 
 async function runTranscribe() {
@@ -715,7 +718,8 @@ async function runTranscribe() {
   const section = S.mono.subarray(Math.floor(a * sr), Math.floor(b * sr));
   const dur = section.length / sr;
   const notes = [];
-  const ctx = { a, b, dur, t0: 0, done: 0 };
+  const ctx = { a, b, dur, t0: 0, done: 0, cleaned: 0, removeVoices: $('voices').value === 'remove' };
+  let voiceNote = '';
   try {
     await player.setAudio(section, sr, notes);
     S.notes = notes;
@@ -723,10 +727,20 @@ async function runTranscribe() {
     S.playChords = [];
     renderChart();
     draw(true);
+    let sound = { audio: section, sr, upTo: async () => {} };
+    if (ctx.removeVoices) {
+      try {
+        sound = await pianoOnly(section, sr, ctx, a, b);
+      } catch (e) {
+        console.warn('Vocal remover unavailable', e);
+        ctx.removeVoices = false;
+        voiceNote = 'Singing and talking could not be removed in this browser (' + (e.message || 'unknown error') + '), so the notes come from the full recording.';
+      }
+    }
     let engine = $('engine').value;
     if (engine === 'piano') {
       try {
-        await transcribePiano(section, sr, notes, ctx);
+        await transcribePiano(sound, notes, ctx);
       } catch (e) {
         if (notes.length || S.stopAsked) throw e;
         console.warn('Piano model unavailable', e);
@@ -734,7 +748,7 @@ async function runTranscribe() {
         engine = 'quick';
       }
     }
-    if (engine === 'quick') await transcribeQuick(section, sr, notes, ctx);
+    if (engine === 'quick') await transcribeQuick(sound, notes, ctx);
     hideProgress();
     if (!notes.length) {
       showError('No piano notes were found in this part. Try High sensitivity, or pick a part where the piano plays.');
@@ -743,8 +757,9 @@ async function runTranscribe() {
       const stopped = S.stopAsked;
       const end = stopped ? a + Math.min(dur, ctx.done) : b;
       $('sourceNote').textContent = (stopped ? 'Stopped. ' : '') + 'Transcribed ' + fmt(a) + ' to ' + sectionEnd(end) + ': ' + notes.length + (notes.length === 1 ? ' note, ' : ' notes, ') + S.playChords.length + (S.playChords.length === 1 ? ' chord.' : ' chords.');
-      $('engineInfo').textContent = engineLine(engine);
+      $('engineInfo').textContent = engineLine(engine) + (ctx.removeVoices ? ' Singing and talking were removed first.' : '');
     }
+    if (voiceNote) showError(($('sourceError').textContent + ' ' + voiceNote).trim());
   } catch (e) {
     console.error(e);
     hideProgress();
@@ -766,9 +781,11 @@ function engineLine(engine) {
 }
 
 function reportProgress(ctx, doneSec, label) {
-  const done = Math.min(1, doneSec / ctx.dur);
+  const written = Math.min(1, doneSec / ctx.dur);
+  const done = ctx.removeVoices ? CLEAN_SHARE * ctx.cleaned / ctx.dur + (1 - CLEAN_SHARE) * written : written;
   const el = (performance.now() - ctx.t0) / 1000;
-  const eta = done > 0.02 && el > 3 ? Math.max(0, el / done - el) : null;
+  const base = ctx.base || 0; // voice removal kept from an earlier run costs no time now
+  const eta = done - base > 0.02 && el > 3 ? Math.max(0, el * (1 - done) / (done - base)) : null;
   setProgress(0.02 + done * 0.98, label + ': ' + fmt(ctx.a + doneSec) + ' of ' + fmt(ctx.b) + (eta !== null ? ' · about ' + fmtEta(eta) + ' left' : ''));
   return { el, eta };
 }
@@ -781,13 +798,55 @@ function publish(notes, uptoSec, ctx) {
   }
 }
 
+// The section with singing and talking taken out. It is cleaned only as far as each step asks, and
+// kept, so changing Sensitivity or Accuracy does not repeat the work.
+let cleaned = null;
+
+async function pianoOnly(section, sr, ctx, a, b) {
+  if (!cleaned || cleaned.mono !== S.mono || cleaned.a !== a || cleaned.b !== b) {
+    cleaned = null;
+    setProgress(0.01, 'Loading the vocal remover…');
+    const audio = await resampleMono(section, sr, VOCAL_RATE);
+    const sound = await openCleaner(audio, ASSET_BASE, msg => setProgress(0.01, msg));
+    cleaned = { mono: S.mono, a, b, sound, reached: 0 };
+  }
+  const job = cleaned;
+  ctx.cleaned = job.reached;
+  ctx.base = CLEAN_SHARE * job.reached / ctx.dur;
+  ctx.t0 = performance.now();
+  const sound = {
+    audio: job.sound.audio,
+    sr: job.sound.sr,
+    upTo: sec => job.sound.upTo(sec, reached => {
+      ctx.cleaned = job.reached = reached;
+      reportProgress(ctx, ctx.done, 'Removing singing and talking');
+    }, () => S.stopAsked),
+  };
+  await sound.upTo(0.1); // a network that loads but cannot run is found out here
+  return sound;
+}
+
 // Piano model: 128-frame blocks (2.05 s) with real neighbouring audio as context, exactly as the
 // model's own inference code walks a file, so splitting the work changes nothing in the result.
-async function transcribePiano(section, sr, notes, ctx) {
+async function transcribePiano(sound, notes, ctx) {
   setProgress(0.01, 'Loading the piano model…');
   await loadHftEngine(ASSET_BASE, msg => setProgress(0.01, msg));
   setProgress(0.015, 'Preparing audio…');
-  const audio16 = await resampleMono(section, sr, HFT.SR);
+  // Resampled in whole-second pieces, a little ahead of the notes, as the sound becomes ready.
+  const seconds = sound.audio.length / sound.sr;
+  const audio16 = new Float32Array(Math.floor(seconds * HFT.SR));
+  let ready = 0;
+  const prepare = async sec => {
+    const to = Math.min(Math.ceil(seconds), Math.ceil(sec));
+    if (to <= ready) return;
+    await sound.upTo(to + 1);
+    if (S.stopAsked) return;
+    const from = Math.max(0, ready - 1);
+    const piece = await resampleMono(sound.audio.subarray(from * sound.sr, (to + 1) * sound.sr), sound.sr, HFT.SR);
+    const skip = (ready - from) * HFT.SR;
+    audio16.set(piece.subarray(skip, Math.min(piece.length, skip + (to - ready) * HFT.SR, skip + audio16.length - ready * HFT.SR)), ready * HFT.SR);
+    ready = to;
+  };
   const nF = frameCount(audio16.length);
   const nB = Math.ceil(nF / HFT.BLOCK);
   const size = nB * HFT.BLOCK * 88;
@@ -795,9 +854,10 @@ async function transcribePiano(section, sr, notes, ctx) {
   const vel = new Uint8Array(size);
   const thr = HFT_SENSITIVITY[$('sens').value] || HFT_SENSITIVITY.normal;
   const fps = HFT.SR / HFT.HOP;
-  ctx.t0 = performance.now();
+  ctx.t0 = ctx.t0 || performance.now();
   let slowHint = false;
   for (let blk = 0; blk < nB; blk++) {
+    if (blk % HFT_CHUNK_BLOCKS === 0) await prepare(((blk + HFT_CHUNK_BLOCKS) * HFT.BLOCK + HFT.MARGIN) / fps + 1);
     if (S.stopAsked) break;
     const { spec, T } = blockInput(audio16, nF, blk);
     const out = await runBlock(spec, T);
@@ -828,18 +888,20 @@ async function transcribePiano(section, sr, notes, ctx) {
   }
 }
 
-async function transcribeQuick(section, sr, notes, ctx) {
+async function transcribeQuick(sound, notes, ctx) {
   setProgress(0.01, 'Loading the quick model…');
   const model = await loadModel(MODEL_JSON, MODEL_B64);
   const dur = ctx.dur;
-  ctx.t0 = performance.now();
+  ctx.t0 = ctx.t0 || performance.now();
   const chunk = isMemoryConstrained() ? 12 : CHUNK; // smaller batches give quicker feedback and lower peak memory
   for (let c0 = 0; c0 < dur - 0.05; c0 += chunk) {
     if (S.stopAsked) break;
     const c1 = Math.min(dur, c0 + chunk);
     const s0 = Math.max(0, c0 - CONTEXT);
     const s1 = Math.min(dur, c1 + CONTEXT);
-    const piece = await resampleMono(section.subarray(Math.floor(s0 * sr), Math.floor(s1 * sr)), sr, MODEL_RATE);
+    await sound.upTo(s1);
+    if (S.stopAsked) break;
+    const piece = await resampleMono(sound.audio.subarray(Math.floor(s0 * sound.sr), Math.floor(s1 * sound.sr)), sound.sr, MODEL_RATE);
     const raw = await transcribe(model, piece, $('sens').value, p => {
       reportProgress(ctx, c0 + p * (c1 - c0), 'Writing out the notes (quick)');
     }, () => S.stopAsked, isMemoryConstrained() ? 1 : 2);
@@ -1028,6 +1090,13 @@ function init() {
     opt.textContent = 'Best: piano model (on phinow.github.io/keyshift)';
     $('engine').value = 'quick';
   }
+  // Taking the voice out needs a second network, so phones start without it.
+  $('voices').value = isMemoryConstrained() ? 'keep' : store.get('voices', 'remove');
+  if (insideClaude()) {
+    $('voices').value = 'keep';
+    $('voices').querySelector('option[value="remove"]').disabled = true;
+  }
+  $('voices').addEventListener('change', () => store.set('voices', $('voices').value));
   $('engine').addEventListener('change', () => store.set('engine', $('engine').value));
   if (isMemoryConstrained()) {
     const piano = $('engine').querySelector('option[value="piano"]');

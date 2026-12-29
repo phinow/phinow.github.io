@@ -1,54 +1,21 @@
-// Loads onnxruntime-web and the two hFT-Transformer graphs, and runs one 128-frame block.
-// WebGPU when the browser has it; otherwise WebAssembly on the processor (several threads when
-// the page is cross-origin isolated, in a worker so the page stays responsive).
-//
-// Files live next to the page:
-//   ort/ort.webgpu.min.mjs, ort/ort.wasm.min.mjs, ort/ort-wasm-simd-threaded[.asyncify].mjs
-//   ort/ort-wasm-simd-threaded[.asyncify].wasm.gz   (gzip; unpacked here and handed to the runtime)
-//   models/hft-freq.onnx, models/hft-time.onnx
+// Loads the two hFT-Transformer graphs (models/hft-freq.onnx, models/hft-time.onnx) and runs one
+// 128-frame block. The runtime itself is shared with the vocal remover; see runtime.js.
 import { HFT } from './hft.js';
+import { fetchBytes, loadRuntime } from './runtime.js';
 
 let state = null;
 
-async function fetchBytes(url, gz) {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error('Could not load ' + url.split('/').pop() + ' (' + r.status + ')');
-  if (!gz) return r.arrayBuffer();
-  if (typeof DecompressionStream === 'undefined') throw new Error('This browser is too old to unpack the piano model.');
-  return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
-}
-
-async function hasWebGPU() {
-  try {
-    if (!navigator.gpu) return false;
-    const adapter = await navigator.gpu.requestAdapter();
-    return !!adapter;
-  } catch (e) {
-    return false;
-  }
-}
-
-export async function loadHftEngine(base, onStatus, opts = {}) {
+export async function loadHftEngine(base, onStatus) {
   if (state) return state;
-  const gpu = opts.forceCpu ? false : await hasWebGPU();
-  onStatus && onStatus(gpu ? 'Loading the piano model for the graphics chip…' : 'Loading the piano model…');
-  const ortDir = new URL('ort/', base).href;
-  const bundle = gpu ? 'ort.webgpu.min.mjs' : 'ort.wasm.min.mjs';
-  const ort = await import(ortDir + bundle);
-  ort.env.wasm.wasmPaths = ortDir;
-  ort.env.wasm.wasmBinary = await fetchBytes(ortDir + (gpu ? 'ort-wasm-simd-threaded.asyncify.wasm.gz' : 'ort-wasm-simd-threaded.wasm.gz'), true);
-  const cores = navigator.hardwareConcurrency || 4;
-  const threads = self.crossOriginIsolated ? Math.max(1, Math.min(8, cores - 1)) : 1;
-  ort.env.wasm.numThreads = threads;
-  ort.env.wasm.proxy = !gpu;
-  ort.env.logLevel = 'error';
+  onStatus && onStatus('Loading the piano model…');
+  const { ort, gpu, threads, options } = await loadRuntime(base);
+  if (gpu) onStatus && onStatus('Loading the piano model for the graphics chip…');
   const [freqBuf, timeBuf] = await Promise.all([
     fetchBytes(new URL('models/hft-freq.onnx', base).href),
     fetchBytes(new URL('models/hft-time.onnx', base).href),
   ]);
-  const common = { executionProviders: [gpu ? 'webgpu' : 'wasm'], graphOptimizationLevel: 'all' };
-  const freq = await ort.InferenceSession.create(new Uint8Array(freqBuf), gpu ? { ...common, preferredOutputLocation: { h: 'gpu-buffer' } } : common);
-  const time = await ort.InferenceSession.create(new Uint8Array(timeBuf), common);
+  const freq = await ort.InferenceSession.create(new Uint8Array(freqBuf), gpu ? { ...options, preferredOutputLocation: { h: 'gpu-buffer' } } : options);
+  const time = await ort.InferenceSession.create(new Uint8Array(timeBuf), options);
   state = { ort, freq, time, gpu, threads };
   return state;
 }

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "KeyShift build",
   "scripts": {
-    "test": "node tests/wav.test.mjs && node tests/player.test.mjs && node tests/practice.test.mjs && node tests/detection.test.mjs",
+    "test": "node tests/wav.test.mjs && node tests/player.test.mjs && node tests/practice.test.mjs && node tests/detection.test.mjs && node tests/vocals.test.mjs",
     "build": "node build.mjs"
   },
   "dependencies": {
