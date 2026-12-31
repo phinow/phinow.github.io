@@ -1,3 +1,4 @@
+import { melodyNotes } from '../src/melody.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { extractNotes } from '../src/hft.js';
@@ -62,3 +63,24 @@ for (const speed of [0.25, 0.5, 0.75, 1]) for (const semis of [-2, 0, 7]) {
   assert.ok(Math.abs(crosses * sr / count - 440) < 5);
 }
 console.log('Pitch, duration, note extraction, chord spelling and boundary tests passed');
+
+// Melody is a non-destructive single voice, even for slightly staggered
+// chords, left-hand punctuation, repeated keys and legato transitions.
+const group = [
+  note(0, 45), note(0.02, 69), note(0.04, 61), note(0.24, 38),
+  note(0.56, 67), note(0.88, 67), note(1.65, 55)
+];
+const original = JSON.stringify(group);
+const line = melodyNotes(group);
+assert.deepEqual(line.map(n => n.p), [69, 67, 67, 55]);
+assert.deepEqual(line.map(n => n.t), [0.02, 0.56, 0.88, 1.65]);
+assert.ok(line.every((n, i) => n.d > 0 && (!i || line[i-1].t + line[i-1].d <= n.t + 1e-6)));
+assert.equal(JSON.stringify(group), original);
+assert.deepEqual(melodyNotes([]), []);
+assert.equal(melodyNotes([note(0, 61), note(0.04, 61)]).length, 2);
+// A single low accompaniment attack during a brief rest is not a melody
+// jump. Preserve the duration of the preceding note and the silence.
+const gap = melodyNotes([note(0, 76), note(0.6, 43), note(0.84, 74)]);
+assert.deepEqual(gap.map(n => n.p), [76, 74]);
+assert.equal(gap[0].d, 0.6);
+console.log('Single-note melody and source preservation tests passed');
