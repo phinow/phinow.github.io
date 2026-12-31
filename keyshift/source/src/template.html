@@ -27,7 +27,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('keyshift.th
 :root {
   --paper:#f4f4fa; --surface:#fff; --ink:#1c2032; --muted:#60667b; --line:#dcdfea;
   --soft:#ebebf5; --accent:#5c43d5; --on:#fff; --tint:#eeeaff; --warning:#ad341e;
-  --stage:#181d2e; --lh:#51c4ff; --rh:#ffac55; --piano-black:#141828; --piano-white:#fafbff; --piano-outline:#626b7c;
+  --stage:#181d2e; --lh:#ffb16c; --rh:#61e5c2; --piano-black:#141828; --piano-white:#fafbff; --piano-outline:#626b7c;
   --mono:ui-monospace,Consolas,monospace; --display:Space,system-ui,sans-serif; color-scheme:light;
 }
 :root[data-theme=dark] {
@@ -90,6 +90,19 @@ details[open] summary:after{transform:rotate(225deg);margin-bottom:-4px}
 .error,.warn,.stop,.rec{color:var(--warning)}
 .bar{background:var(--line);border-radius:4px;margin-bottom:7px}
 .bar span{display:block;height:5px;background:var(--accent);border-radius:4px}
+.practice{display:flex;align-items:center;gap:14px;padding:0 26px 14px;flex-wrap:wrap}
+#guided{display:flex;align-items:center;gap:6px;color:var(--accent);font-size:13px;min-height:34px}
+#guided svg{width:16px;height:16px}
+#practiceHint{font-size:13px;color:var(--muted);margin-left:auto}
+#kbdLive{display:flex;flex-wrap:wrap;column-gap:22px;row-gap:3px;min-width:0}
+#kbdLive span{overflow-wrap:anywhere}
+#leftNotes{color:var(--lh)}
+#rightNotes{color:var(--rh)}
+@media(max-width:760px){
+ .practice{padding:0 13px 10px;gap:4px 10px;justify-content:space-between}
+ #practiceHint{width:100%;margin:0;font-size:12px}
+ #guided{font-size:12px}
+}
 .instrument{margin:0 12px;background:var(--stage);border-radius:17px;padding:0 10px;color:#f8f9ff}
 .readout{gap:26px;padding:17px 12px 14px}
 .chord,.next{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
@@ -99,6 +112,15 @@ details[open] summary:after{transform:rotate(225deg);margin-bottom:-4px}
 .lbl{font-weight:700;font-size:10.5px;color:#b7bfd8;letter-spacing:.12em;text-transform:uppercase}
 #chordWas,.hint{font-size:13px;color:#bac2d8}
 .legend{margin-left:auto;gap:18px;font-size:13px;flex-shrink:0}
+.melodyLine{display:flex;align-items:center;gap:12px;min-width:0}
+#melodyNow{font:700 28px var(--display);color:var(--rh);min-width:3ch}
+#melodyNext{font:600 17px var(--mono);word-spacing:6px;white-space:nowrap}
+.instrument.solo :is(.chord,.next,.legend){display:none}
+@media(max-width:580px){
+ .melodyLine{gap:7px;flex-wrap:wrap}
+ #melodyNow{font-size:22px}
+ #melodyNext{font-size:13px;word-spacing:0}
+}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:7px}
 .lh{background:var(--lh)}
 .rh{background:var(--rh)}
@@ -293,8 +315,23 @@ footer{padding:20px 8px 32px;line-height:1.65;font-size:12px}
   </section>
 
   <section id="playerPanel" aria-label="Piano player">
-    <div class="instrument">
+    <div class="practice">
+      <div id="practiceSeg" class="seg" role="group" aria-label="Practice part">
+        <button type="button" data-v="melody" aria-pressed="false">Melody</button>
+        <button type="button" data-v="full" class="on" aria-pressed="true">Both hands</button>
+      </div>
+      <button type="button" id="guided" disabled aria-describedby="practiceHint">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path id="passIcon" d="M4 4l10 8-10 8zM20 4v16"/></svg>
+        <span>Play two passes</span>
+      </button>
+      <span id="practiceHint" role="status">Learn the melody first, then add both hands.</span>
+    </div>
+    <div class="instrument" id="instrument">
       <div class="readout">
+        <div class="melodyLine" id="melodyLine" hidden>
+          <span class="lbl">Play</span><strong id="melodyNow"></strong>
+          <span class="lbl">Next</span><span id="melodyNext"></span>
+        </div>
         <div class="chord"><span class="lbl">Now</span><strong id="chordNow">·</strong><span id="chordWas"></span></div>
         <div class="next"><span class="lbl">Next</span><strong id="chordNext">·</strong></div>
         <div class="legend"><span><i class="lh"></i>Left hand</span><span><i class="rh"></i>Right hand</span></div>
@@ -303,7 +340,7 @@ footer{padding:20px 8px 32px;line-height:1.65;font-size:12px}
         <canvas id="roll" aria-label="Falling notes. Drag up or down to move through the song."></canvas>
         <canvas id="kbd" aria-label="Piano keyboard. Press a key to preview its note."></canvas>
       </div>
-      <div class="keys"><span class="lbl">Keys down</span><span id="kbdLive"></span><span class="hint">Drag notes to seek</span><button id="zoom" aria-pressed="false" hidden>Zoom in</button></div>
+      <div class="keys"><span class="lbl">Keys down</span><span id="kbdLive"><span id="leftNotes"></span><span id="rightNotes"></span><span id="keyPrompt"></span></span><span class="hint">Play at the line · Drag to seek</span><button id="zoom" aria-pressed="false" hidden>Zoom in</button></div>
     </div>
     <div class="deck">
       <div class="timeline"><input id="seek" type="range" min="0" max="10000" value="0" aria-label="Playback position"><span id="time">0:00 / 0:00</span></div>
@@ -348,7 +385,7 @@ footer{padding:20px 8px 32px;line-height:1.65;font-size:12px}
   </section>
 </main>
 <footer>
-  <p>Blue marks notes below middle C. Orange marks middle C and above. Hand assignments are estimates.</p>
+  <p>Green shows the right hand and orange shows the left. For both hands, KeyShift estimates the split at middle C. Melody follows the highest notes it detects, so you may hear some accompaniment. Play each key as its block reaches the line and hold it until the block ends.</p>
   <p>Open a video or audio file to start. If someone sings or talks over the piano, keep Singing and talking on Remove first in Transcription settings. The recording you hear is not changed.</p>
   <p>Transcription runs on your device. Your files stay private. <span id="engineInfo"></span></p>
   <p>Piano model: Sony's hFT-Transformer (MIT licence), trained on the MAESTRO recordings (CC BY-NC-SA 4.0). Quick model: Spotify's Basic Pitch. Singing and talking are removed with MDX-Net models from Ultimate Vocal Remover (MIT licence). Piano sound: Salamander Grand Piano by Alexander Holm (CC BY 3.0).</p>

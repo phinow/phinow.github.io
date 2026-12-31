@@ -26,6 +26,7 @@ export class Player {
     this.nextNote = 0;
     this.timer = null;
     this.onEnded = null;
+    this.counting = false;
   }
 
   async ensureContext() {
@@ -125,7 +126,7 @@ export class Player {
     if (changed && this.playing) this.resetSynth();
   }
 
-  async play(from) {
+  async play(from, countIn = false) {
     if (!this.audio) throw new Error('Open a tutorial before pressing Play.');
     await this.ensureContext();
     if (this.ctx.state !== 'running') {
@@ -136,7 +137,7 @@ export class Player {
     }
     const start = from ?? this.pausedPos;
     try {
-      this.startAt(start >= this.duration - 0.05 ? 0 : start);
+      this.startAt(start >= this.duration - 0.05 ? 0 : start, countIn);
     } catch (error) {
       this.pause();
       throw error;
@@ -173,9 +174,34 @@ export class Player {
     }
   }
 
-  startAt(pos) {
+  // Four evenly spaced cues, independent of the tutorial's unknown tempo.
+  // Use the audio clock for the cues, the moving roll and the first attack.
+  get leadIn() {
+    return this.playing && this.counting ? Math.max(0, this.anchorCtx - this.ctx.currentTime) : 0;
+  }
+
+  countClicks(start) {
+    for (let beat = 0; beat < 4; beat++) {
+      const at = start + beat;
+      const click = this.ctx.createOscillator();
+      const level = this.ctx.createGain();
+      click.frequency.value = beat ? 880 : 1175;
+      level.gain.setValueAtTime(0.08, at);
+      level.gain.exponentialRampToValueAtTime(0.0001, at + 0.09);
+      click.connect(level).connect(this.master);
+      this.sources.add(click);
+      click.onended = () => { this.sources.delete(click); level.disconnect(); };
+      click.start(at);
+      click.stop(at + 0.1);
+    }
+  }
+
+  startAt(pos, countIn = false) {
     this.stopSources();
-    const now = this.ctx.currentTime + 0.06;
+    const start = this.ctx.currentTime + 0.06;
+    this.counting = countIn;
+    if (countIn) this.countClicks(start);
+    const now = start + (countIn ? 4 : 0);
     this.anchorCtx = now;
     this.anchorPos = pos;
     this.playing = true;
@@ -224,14 +250,14 @@ export class Player {
     if (n === this.semis) return;
     const pos = this.position;
     this.semis = n;
-    if (this.playing) this.startAt(pos);
+    if (this.playing) this.startAt(pos, this.leadIn > 0);
   }
 
   setSpeed(s) {
     if (!Number.isFinite(s) || s === this.speed) return;
     const pos = this.position;
     this.speed = Math.max(0.25, Math.min(1, s));
-    if (this.playing) this.startAt(pos);
+    if (this.playing) this.startAt(pos, this.leadIn > 0);
   }
 
   setLoop(loop) {

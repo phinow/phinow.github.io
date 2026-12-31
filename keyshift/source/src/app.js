@@ -5,6 +5,7 @@ import { loadHftEngine, runBlock, engineInfo } from './hftEngine.js';
 import { openCleaner, VOCAL_RATE } from './vocals.js';
 import { openMedia, resampleMono } from './media.js';
 import { Player } from './player.js';
+import { melodyNotes } from './melody.js';
 import {
   KEY_CHOICES, detectKey, detectChords, chordName, noteNamer, midiName, defaultKeyId, keyLabel,
   shiftBetween,
@@ -29,6 +30,8 @@ const S = {
   stopAsked: false,
   longest: 0,
   notes: [],          // transcribed notes, original pitch, section-relative times
+  part: 'full',
+  pass: 0,            // 0 for manual practice, 1 then 2 for guided playback
   chords: [],         // chord segments, original pitch
   key: null,
   fromId: 'Eb',
@@ -125,7 +128,7 @@ function recompute() {
 
 function analyze(notes, duration) {
   S.notes = notes;
-  S.longest = notes.reduce((max, n) => Math.max(max, n.d), 0);
+  refreshPart();
   S.key = detectKey(notes);
   if (!S.fromManual) {
     S.fromId = defaultKeyId(S.key.pc, S.key.mode);
@@ -134,6 +137,60 @@ function analyze(notes, duration) {
   S.chords = detectChords(notes, duration);
   S.playChords = S.chords.filter(c => c.root !== null);
   recompute();
+}
+
+// Only the player and keyboard see the practice selection. Keep the complete
+// transcription for key detection, chord navigation and exports.
+function refreshPart() {
+  const notes = S.part === 'melody' ? melodyNotes(S.notes) : S.notes;
+  S.longest = notes.reduce((max, n) => Math.max(max, n.d), 0);
+  player.setNotes(notes);
+  $('guided').disabled = S.busy || !notes.length || !player.audio;
+  for (const b of $('practiceSeg').querySelectorAll('button')) b.disabled = !notes.length;
+}
+
+function selectPart(part, pass = 0) {
+  if (!pass && player.leadIn > 0) player.seek(0);
+  S.pass = pass;
+  S.part = part;
+  setSeg('practiceSeg', part);
+  $('instrument').classList.toggle('solo', part === 'melody');
+  $('melodyLine').hidden = part !== 'melody';
+  refreshPart();
+  layoutKeyboard();
+  draw(true);
+}
+
+// A mixed recording cannot isolate one line. Part buttons switch to the
+// piano, and choosing the original recording restores the full display.
+function practicePart(part, pass = 0) {
+  selectPart(part, pass);
+  setHear('notes');
+}
+
+async function startPass(pass) {
+  player.stop();
+  clearLoop();
+  practicePart(pass === 1 ? 'melody' : 'full', pass);
+  await togglePlay();
+  if (!player.playing) S.pass = 0;
+}
+
+function updatePractice() {
+  const seconds = Math.min(4, Math.ceil(player.leadIn));
+  const message = S.pass
+    ? (S.pass === 1 ? '1 of 2 · Melody' : '2 of 2 · Both hands') +
+      (seconds ? ' · Get ready ' + seconds : player.playing ? '' : ' · Paused')
+    : S.part === 'melody' ? 'One note at a time · Estimated melody'
+      : 'Learn the melody first, then add both hands.';
+  const hint = $('practiceHint');
+  if (hint.textContent !== message) hint.textContent = message;
+  const action = $('guided').querySelector('span');
+  const label = S.pass ? 'Stop practice' : 'Play two passes';
+  if (action.textContent !== label) {
+    action.textContent = label;
+    $('passIcon').setAttribute('d', S.pass ? 'M5 5h14v14H5z' : 'M4 4l10 8-10 8zM20 4v16');
+  }
 }
 
 /* ---------- Chord chart ---------- */
@@ -194,7 +251,7 @@ const BLACK = new Set([1, 3, 6, 8, 10]);
 const BLACK_NUDGE = { 1: -0.1, 3: 0.1, 6: -0.12, 8: 0, 10: 0.12 };
 const KB = { lo: 36, hi: 84, keys: new Map(), whiteW: 20, width: 0 };
 const PX_PER_SEC = 72;
-const SPLIT = 60; // below middle C counts as left hand
+const isLeft = pitch => S.part === 'full' && pitch < 60;
 
 let colors = {};
 function readColors() {
@@ -209,7 +266,7 @@ function readColors() {
 
 function layoutKeyboard() {
   // Include every transposed note, even isolated pitches and notes shifted past A0/C8.
-  const pitches = S.notes.map(n => n.p + S.semis).sort((a, b) => a - b);
+  const pitches = player.notes.map(n => n.p + S.semis).sort((a, b) => a - b);
   let lo = pitches.length ? pitches[0] - 1 : 48;
   let hi = pitches.length ? pitches[pitches.length - 1] + 1 : 72;
   if (lo === 20) lo++;
@@ -273,7 +330,7 @@ function sizeCanvases() {
 }
 
 function firstNoteIndex(t) {
-  const ns = S.notes;
+  const ns = player.notes;
   let lo = 0, hi = ns.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
@@ -319,7 +376,8 @@ function drawRoll(pos) {
   }
 
   // Chord change lines (labels go on top of the notes, below).
-  for (const ch of S.playChords || []) {
+  const chords = S.part === 'melody' ? [] : S.playChords || [];
+  for (const ch of chords) {
     if (ch.start > pos + visible || ch.start < pos - 0.6) continue;
     ctx.fillStyle = colors.muted;
     ctx.globalAlpha = 0.5;
@@ -332,8 +390,8 @@ function drawRoll(pos) {
   ctx.textBaseline = 'alphabetic';
   ctx.font = '600 10px ' + getComputedStyle(document.body).getPropertyValue('--mono');
   const start = firstNoteIndex(pos - S.longest);
-  for (let i = start; i < S.notes.length; i++) {
-    const n = S.notes[i];
+  for (let i = start; i < player.notes.length; i++) {
+    const n = player.notes[i];
     if (n.t > pos + visible) break;
     if (n.t + n.d <= pos) continue;
     const p = n.p + S.semis;
@@ -343,9 +401,9 @@ function drawRoll(pos) {
     const yBot = Math.min(H + 4, yOf(n.t));
     const active = n.t <= pos && pos < n.t + n.d;
     const pad = Math.min(k.w * 0.12, k.black ? 1 : 2);
-    ctx.fillStyle = p < SPLIT ? colors.lh : colors.rh;
+    ctx.fillStyle = isLeft(p) ? colors.lh : colors.rh;
     ctx.globalAlpha = active ? 1 : 0.88;
-    roundRect(ctx, k.x + pad, yTop, k.w - pad * 2, Math.max(3, yBot - yTop), 3);
+    roundRect(ctx, k.x + pad, yTop, k.w - pad * 2, Math.max(3, yBot - yTop - (active ? 0 : 1)), 3);
     ctx.fill();
     ctx.globalAlpha = 1;
     if (yBot - yTop > 15 && yBot > 16 && KB.whiteW >= 13) {
@@ -355,19 +413,19 @@ function drawRoll(pos) {
       const bx = k.x + k.w / 2 - bw / 2;
       const by = Math.min(H - 4, yBot) - 14;
       if (bw > k.w - pad * 2) {
-        ctx.fillStyle = p < SPLIT ? colors.lh : colors.rh;
+        ctx.fillStyle = isLeft(p) ? colors.lh : colors.rh;
         roundRect(ctx, bx, by, bw, 13, 3);
         ctx.fill();
       }
-      ctx.fillStyle = p < SPLIT ? colors.lhText : colors.rhText;
+      ctx.fillStyle = isLeft(p) ? colors.lhText : colors.rhText;
       ctx.fillText(label, k.x + (k.w - tw) / 2, by + 10);
     }
   }
-  // Chord names, drawn last so notes never cover them.
+  // Chord labels are for the full arrangement only.
   const nmTo = toNamer();
   ctx.font = '600 12px ' + getComputedStyle(document.body).getPropertyValue('--mono');
   ctx.textBaseline = 'bottom';
-  for (const ch of S.playChords || []) {
+  for (const ch of chords) {
     if (ch.start > pos + visible || ch.start < pos - 0.6) continue;
     const y = Math.round(yOf(ch.start));
     if (y < 18 || y > H) continue;
@@ -383,8 +441,8 @@ function drawRoll(pos) {
   }
   ctx.textBaseline = 'alphabetic';
   // Hit line.
-  ctx.fillStyle = '#0b0d18';
-  ctx.fillRect(0, H - 2, W, 2);
+  ctx.fillStyle = '#ffedb7';
+  ctx.fillRect(0, H - 3, W, 3);
 }
 
 const pressed = new Map();
@@ -394,13 +452,21 @@ function drawKeyboard(pos) {
   const c = $('kbd'), ctx = c.getContext('2d');
   const H = parseFloat(c.style.height);
   const active = new Set();
-  for (let i = firstNoteIndex(pos - S.longest); i < S.notes.length; i++) {
-    const n = S.notes[i];
+  for (let i = firstNoteIndex(pos - S.longest); i < player.notes.length; i++) {
+    const n = player.notes[i];
     if (n.t > pos) break;
     if (pos < n.t + n.d) active.add(n.p + S.semis);
   }
-  for (const press of pressed.values()) active.add(press.midi);
   const nm = toNamer();
+  if (S.part === 'melody') {
+    // Show upcoming attacks separately, including repeats, even when a
+    // phone's narrow keys leave no room for labels on the falling blocks.
+    const i = firstNoteIndex(pos + 1e-6);
+    const upcoming = player.notes.slice(i, i + 4).map(n => midiName(n.p + S.semis, nm));
+    $('melodyNow').textContent = active.size ? midiName(active.values().next().value, nm) : '·';
+    $('melodyNext').textContent = upcoming.join('  ') || '·';
+  }
+  for (const press of pressed.values()) active.add(press.midi);
   const mono = getComputedStyle(document.body).getPropertyValue('--mono');
   ctx.textAlign = 'center';
   ctx.fillStyle = colors.keyLine;
@@ -411,7 +477,7 @@ function drawKeyboard(pos) {
     const down = active.has(m);
     const h = k.black ? H * BLACK_HEIGHT : H;
     const x = Math.round(k.x), w = Math.max(2, Math.round(k.x + k.w) - x);
-    const hand = m < SPLIT ? colors.lh : colors.rh;
+    const hand = isLeft(m) ? colors.lh : colors.rh;
     if (k.black) {
       ctx.fillStyle = '#070a13';
       roundRect(ctx, x - 1, -4, w + 2, h + 5, 4);
@@ -427,8 +493,13 @@ function drawKeyboard(pos) {
     ctx.fillStyle = down ? '#0b1020' : m % 12 === 0 ? '#161b2a' : '#52596d';
     ctx.fillText(label, x + w / 2, h - 9, Math.max(7, w - 2));
   }
-  const names = [...active].sort((a, b) => a - b).map(m => midiName(m, nm));
-  $('kbdLive').textContent = names.length ? names.join('  ') : 'Tap a key to hear it';
+  const left = [], right = [];
+  for (const m of [...active].sort((a, b) => a - b)) {
+    (isLeft(m) ? left : right).push(midiName(m, nm));
+  }
+  $('leftNotes').textContent = left.length ? 'L  ' + left.join('  ') : '';
+  $('rightNotes').textContent = right.length ? 'R  ' + right.join('  ') : '';
+  $('keyPrompt').textContent = active.size ? '' : player.playing ? 'Watch the line' : 'Tap a key to hear it';
 }
 
 function bindKeyboard() {
@@ -487,9 +558,11 @@ function draw(force) {
 function frame() {
   if (KB.width && (dirty || player.playing)) {
     const pos = player.position;
-    drawRoll(pos);
-    drawKeyboard(pos);
+    const rollPos = pos - player.leadIn * player.rate;
+    drawRoll(rollPos);
+    drawKeyboard(rollPos);
     updateNow(pos);
+    updatePractice();
     $('playBtn').classList.toggle('on', player.playing);
     $('playBtn').setAttribute('aria-label', player.playing ? 'Pause' : 'Play');
     $('playIcon').toggleAttribute('hidden', player.playing);
@@ -510,7 +583,7 @@ async function togglePlay() {
     if (player.playing) player.pause();
     else {
       // Always request audio from the user's direct tap for iOS Safari autoplay rules.
-      await player.play();
+      await player.play(undefined, S.pass !== 0 && player.position === 0);
     }
     showError('');
   } catch (e) {
@@ -527,6 +600,7 @@ function currentChord() {
 }
 
 function setLoopTo(ch) {
+  S.pass = 0;
   player.setLoop({ a: ch.start, b: ch.end });
   $('loopBtn').classList.add('on');
   $('loopBtn').setAttribute('aria-pressed', 'true');
@@ -572,6 +646,7 @@ function setHear(v) {
     showError('Open a tutorial to hear its recording. Only the example notes are available.');
     return;
   }
+  if (v !== 'notes' && (S.part !== 'full' || S.pass)) selectPart('full');
   S.hear = v;
   setSeg('hearSeg', v);
   player.setMix(v !== 'notes', v !== 'audio');
@@ -619,6 +694,7 @@ function hideProgress() {
 
 function setBusy(b) {
   S.busy = b;
+  $('guided').disabled = b || !S.notes.length || !player.audio;
   for (const id of ['fileLabel', 'secStart', 'secEnd', 'sens', 'voices', 'recordBtn']) $(id).disabled = b;
   $('fileInput').disabled = b;
 
@@ -652,6 +728,7 @@ async function loadMedia(file, name) {
     await player.ensureContext();
     player.pause();
     // Release old source buffers before allocating another large decoded recording.
+    S.pass = 0;
     S.mono = null;
     cleaned = null;
     player.audio = null;
@@ -723,6 +800,7 @@ async function runTranscribe() {
   try {
     await player.setAudio(section, sr, notes);
     S.notes = notes;
+    selectPart(S.part);
     S.chords = [];
     S.playChords = [];
     renderChart();
@@ -791,11 +869,14 @@ function reportProgress(ctx, doneSec, label) {
 }
 
 function publish(notes, uptoSec, ctx) {
-  player.setNotes(notes);
-  if (notes.length) {
-    analyze(notes, uptoSec);
-    $('sourceNote').textContent = 'Done up to ' + fmt(ctx.a + uptoSec) + ' of ' + fmt(ctx.b) + '. You can play what is ready while the rest is written out.';
+  if (!notes.length) {
+    S.notes = notes;
+    refreshPart();
+    draw(true);
+    return;
   }
+  analyze(notes, uptoSec);
+  $('sourceNote').textContent = 'Done up to ' + fmt(ctx.a + uptoSec) + ' of ' + fmt(ctx.b) + '. You can play what is ready while the rest is written out.';
 }
 
 // The section with singing and talking taken out. It is cleaned only as far as each step asks, and
@@ -1035,7 +1116,6 @@ async function loadDemo() {
   S.sr = sr;
   player.audio = data;
   player.sampleRate = sr;
-  player.notes = notes;
   const buf = { duration: data.length / sr };
   $('secStart').value = '0:00';
   $('secEnd').value = sectionEnd(buf.duration);
@@ -1111,6 +1191,15 @@ function init() {
   }
   for (const b of $('hearSeg').querySelectorAll('button')) b.addEventListener('click', () => setHear(b.dataset.v));
 
+  for (const b of $('practiceSeg').querySelectorAll('button')) {
+    b.addEventListener('click', () => practicePart(b.dataset.v));
+  }
+  $('guided').addEventListener('click', () => {
+    if (!S.pass) return startPass(1);
+    player.stop();
+    S.pass = 0;
+    draw(true);
+  });
   $('playBtn').addEventListener('click', togglePlay);
   $('audioRetryBtn').addEventListener('click', async () => {
     try {
@@ -1152,7 +1241,11 @@ function init() {
   });
   $('midiBtn').addEventListener('click', () => save('midi'));
   $('sheetBtn').addEventListener('click', () => save('sheet'));
-  player.onEnded = () => draw(true);
+  player.onEnded = () => {
+    if (S.pass === 1) return startPass(2);
+    S.pass = 0;
+    draw(true);
+  };
 
   document.addEventListener('keydown', e => {
     if (e.target.closest('input, select, textarea')) return;
@@ -1188,6 +1281,7 @@ function init() {
   bindKeyboard();
   layoutKeyboard();
   setupRecording();
+  refreshPart();
   setHear('audio');
   requestAnimationFrame(frame);
   loadDemo();

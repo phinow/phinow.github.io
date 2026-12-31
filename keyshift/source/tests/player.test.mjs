@@ -102,3 +102,33 @@ assert.equal(player.position, 0.5);
 player.pause();
 assert.equal(player.sources.size, 0);
 console.log('Speed, transposition, held notes and loop tests passed');
+
+// The count-in and first note share an audio clock. Seeking or stopping
+// during the count cancels all queued clicks.
+const cues = [];
+let cancelled = 0;
+player.ctx.createOscillator = () => ({
+  frequency: {}, connect(g) { return g; }, disconnect() {},
+  start(t) { cues.push(t); }, stop(t) { if (t === undefined) cancelled++; }
+});
+player.ctx.createGain = () => ({
+  connect() {}, disconnect() {},
+  gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }
+});
+player.setSpeed(1);
+player.setSemitones(0);
+await player.setAudio(new Float32Array(24000 * 2), 24000, [{ t: 0, d: 1, p: 64, a: 0.7 }]);
+player.setMix(false, true);
+await player.play(0, true);
+assert.deepEqual(cues.map(t => Math.round(player.anchorCtx - t)), [4, 3, 2, 1]);
+assert.equal(calls.at(-1)[1], player.anchorCtx);
+player.ctx.currentTime = player.anchorCtx - 1;
+assert.equal(player.leadIn, 1);
+assert.equal(player.position, 0);
+player.seek(0.3);
+assert.equal(cancelled, 4);
+assert.equal(player.leadIn, 0);
+assert.equal(player.position, 0.3);
+player.stop();
+assert.equal(player.sources.size, 0);
+console.log('Count-in timing and cancellation tests passed');
